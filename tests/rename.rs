@@ -216,6 +216,9 @@ fn large_sources_are_renamed_quickly() {
     for source in [
         "$0a=1\n".to_owned() + &"a=$a; (a=$a); f() { local a=$a a; }\n".repeat(20_000),
         "$0a=1\nlocal ".to_owned() + &"a b=$a ".repeat(50_000),
+        "$0a=1\nf() { local ".to_owned() + &"b=$a ".repeat(50_000) + "; }\n",
+        "$0a=1\nf() { local ".to_owned() + &"a ".repeat(50_000) + "; }\n",
+        "$0a=1\nf() { local b".to_owned() + &" b=$(local c=$a) a".repeat(20_000) + "; }\n",
         "$0a=1\n".to_owned() + &nested(["f() { (echo $a; ", "); }; "], ""),
         nested(["f() { (echo $a; ", "); }; "], "echo $$0a"),
         nested(["(echo $a ${b:=1}; ", "); "], "echo $$0a"),
