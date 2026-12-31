@@ -17,8 +17,6 @@ pub use inputs::{Input, is_variable_name};
 pub use kind::{Field, Kind};
 pub use node::Node;
 
-use crate::text::TextRange;
-
 /// 解析するソースの大きさの上限。超えたら、何もない木にする。節は、1 バイトあたり 10 バイトほどになる。
 pub const MAX_SOURCE: usize = 8 << 20;
 
@@ -108,20 +106,6 @@ impl Tree {
             let mut children = node.children();
             match children.find(|child| child.end() > offset) {
                 Some(child) if child.start() <= offset => node = child,
-                _ => return node,
-            }
-        }
-    }
-
-    /// `range` を含む、いちばん狭い節。
-    #[must_use]
-    pub fn node_covering(&self, range: TextRange) -> Node<'_> {
-        let mut node = self.root();
-        loop {
-            let mut children = node.children();
-            // 端の揃う空の節で止まらないよう、始まりを越えるものを選ぶ。
-            match children.find(|child| child.end() >= range.end && child.end() > range.start) {
-                Some(child) if child.start() <= range.start => node = child,
                 _ => return node,
             }
         }
