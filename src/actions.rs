@@ -223,12 +223,15 @@ fn can_be_annotated(node: Node) -> bool {
         && is_first_in_line(node)
 }
 
-/// 行の中で、前に空白しかないか。
+/// 字下げとみなす長さの上限。長い空白の後ろに命令が並ぶと、命令ごとに数え直してしまう。
+const MAX_INDENTATION: usize = 1000;
+
+/// 行の中で、前に空白しかないか。長すぎる空白は、字下げとみなさない。
 fn is_first_in_line(node: Node) -> bool {
     let tree = node.tree();
     let before = TextRange::new(tree.line_start(node.line()), node.start());
-    let mut before = before.of(&tree.source).bytes();
-    before.all(|byte| matches!(byte, b' ' | b'\t'))
+    let before = before.of(&tree.source);
+    before.len() <= MAX_INDENTATION && before.bytes().all(|byte| matches!(byte, b' ' | b'\t'))
 }
 
 /// すぐ上に続くコメント。上のものが先。
