@@ -11,8 +11,8 @@ use std::path::{Component, Path};
 
 use crate::project;
 
-/// 読む大きさの上限。
-const MAX_FILE: usize = 1 << 20;
+/// 読む大きさの上限。閉じない `{` の並ぶ節では、1 MB に 1 秒かかる。
+const MAX_FILE: usize = 128 << 10;
 
 /// 節の名前の長さの上限。仕様は、4096 文字までを受け付けるように求める。
 const MAX_GLOB: usize = 4096;
