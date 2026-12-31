@@ -50,8 +50,7 @@ impl Symbol {
     /// 代入か、関数の定義。
     fn defined(node: Node) -> Option<Self> {
         let named = node.first_named_child()?;
-        let function = node.ancestor(&[Kind::FunctionDefinition]);
-        let container = function.and_then(Node::first_named_child);
+        let container = node.function().and_then(Node::first_named_child);
         Some(Self {
             name: named.text().into(),
             kind: if node.kind() == Kind::FunctionDefinition {
@@ -113,7 +112,7 @@ pub fn global(tree: &Tree) -> Vec<Symbol> {
     let mut found = ByName::default();
     let is_leaf = |node: Node| node.is(&[Kind::IfStatement, Kind::FunctionDefinition]);
     for node in tree.root().walk(|node| !is_leaf(node)) {
-        if node.input().is_some() && node.ancestor(&[Kind::Subshell]).is_some() {
+        if node.input().is_some() && node.is_in_subshell() {
             continue;
         }
         if let Some(symbol) = Symbol::of(node) {
@@ -134,7 +133,7 @@ pub fn all(tree: &Tree) -> Vec<Symbol> {
             continue;
         };
         if symbol.kind == SymbolKind::Variable {
-            let function = node.ancestor(&[Kind::FunctionDefinition]);
+            let function = node.function();
             let name = symbol.name_range.of(&tree.source);
             if !seen.insert((function.map(Node::id), name)) {
                 continue;
@@ -153,7 +152,7 @@ pub fn visible(tree: &Tree, offset: u32) -> Vec<Symbol> {
     // 関数の本体からは、後で定義する関数も呼べる。
     let calls_later = node.kind() == Kind::Word
         && node.parent().map(Node::kind) == Some(Kind::CommandName)
-        && node.ancestor(&[Kind::FunctionDefinition]).is_some();
+        && node.function().is_some();
     let mut found = Vec::new();
     for same in around(node).symbols {
         let mut closest: Option<Symbol> = None;
@@ -246,24 +245,15 @@ fn assigned_globals(tree: &Tree) -> ByName {
             continue;
         }
         // 別のプロセスで読んだ値は、残らない。
-        let is_lost = |node: Node| {
-            let apart = [
-                Kind::Subshell,
-                Kind::CommandSubstitution,
-                Kind::ProcessSubstitution,
-                Kind::Pipeline,
-            ];
-            node.ancestor(&apart).is_some()
-        };
-        if is_input && is_lost(node) {
+        if is_input && (node.is_in_subshell() || node.is_in_other_process()) {
             continue;
         }
         let Some(symbol) = Symbol::of(node) else {
             continue;
         };
-        let function = node.ancestor(&[Kind::FunctionDefinition]);
-        if let Some((function, body)) =
-            function.and_then(|function| Some((function, function.last_named_child()?)))
+        if let Some((function, body)) = node
+            .function()
+            .and_then(|function| Some((function, function.last_named_child()?)))
         {
             let locals = locals_of
                 .entry(function.id())

@@ -3,6 +3,7 @@
 
 use std::collections::BTreeSet;
 use std::env;
+use std::ffi::OsStr;
 use std::fs;
 use std::path::Path;
 use std::sync::OnceLock;
@@ -22,14 +23,21 @@ impl Executables {
         ))
     }
 
+    /// `path` は、`PATH` と同じ書き方の、ディレクトリの並び。
+    #[must_use]
+    pub fn from_path(path: &OsStr) -> Self {
+        let directories = env::split_paths(path);
+        Self::of(
+            directories
+                .flat_map(|directory| found_in(&without_tilde(&directory.to_string_lossy()))),
+        )
+    }
+
     /// 名前の順。
     pub fn names(&self) -> &BTreeSet<String> {
         self.0.get_or_init(|| {
             let path = env::var_os("PATH").unwrap_or_default();
-            let directories = env::split_paths(&path);
-            directories
-                .flat_map(|directory| found_in(&without_tilde(&directory.to_string_lossy())))
-                .collect()
+            Self::from_path(&path).0.into_inner().unwrap_or_default()
         })
     }
 
@@ -69,8 +77,9 @@ fn is_executable(path: &Path) -> bool {
     let Ok(metadata) = fs::metadata(path) else {
         return false;
     };
+    // 許可の印だけでは、サーバーを動かしている利用者が実行できるかは分からない。
     #[cfg(unix)]
-    let is_allowed = std::os::unix::fs::PermissionsExt::mode(&metadata.permissions()) & 0o111 != 0;
+    let is_allowed = rustix::fs::access(path, rustix::fs::Access::EXEC_OK).is_ok();
     #[cfg(not(unix))]
     let is_allowed = true;
     metadata.is_file() && is_allowed

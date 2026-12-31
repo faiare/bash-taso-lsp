@@ -32,20 +32,7 @@ fn inputs(command: Node) -> Vec<(u32, Input)> {
         _ => return Vec::new(),
     };
     // パイプラインなどの別のプロセスでは、変数が残らない。
-    let is_apart = |node: Node| {
-        let next = node.next_sibling();
-        next.is_some_and(|next| next.kind() == Kind::Ampersand)
-    };
-    let mut around = command.ancestors();
-    if is_apart(command)
-        || around.any(|parent| {
-            parent.is(&[
-                Kind::Pipeline,
-                Kind::CommandSubstitution,
-                Kind::ProcessSubstitution,
-            ]) || is_apart(parent)
-        })
-    {
+    if command.is_in_other_process() || command.is_in_background() {
         return Vec::new();
     }
 

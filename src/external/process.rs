@@ -95,6 +95,11 @@ pub fn run(call: Call, cancelled: &AtomicBool) -> Result<Finished, Failure> {
         return Err(Failure::Cancelled);
     }
     let deadline = Instant::now() + call.timeout;
+    // 起動の誤りでは、コマンドがないのと見分けられない。
+    if let Some(directory) = call.directory.as_ref().filter(|path| !path.is_dir()) {
+        let message = format!("{} is not a directory", directory.display());
+        return Err(Failure::Io(io::Error::other(message)));
+    }
     let mut command = Command::new(&call.program);
     command
         .args(&call.arguments)
@@ -125,6 +130,7 @@ pub fn run(call: Call, cancelled: &AtomicBool) -> Result<Finished, Failure> {
 
     // 子孫がパイプを持ったまま残ることがあるので、出力の終わりと、コマンドの終わりを、別に見る。
     let mut found = None;
+    let mut ended = None;
     let status = loop {
         if is_cancelled() {
             return Err(Failure::Cancelled);
@@ -143,11 +149,16 @@ pub fn run(call: Call, cancelled: &AtomicBool) -> Result<Finished, Failure> {
                 return Err(Failure::TooLarge);
             }
         }
-        if found.is_some() {
-            if let Some(status) = running.child.try_wait()? {
-                break status;
-            }
-            thread::sleep(Duration::from_millis(1));
+        if ended.is_none() {
+            let status = running.child.try_wait()?;
+            ended = status.map(|status| (status, Instant::now()));
+        }
+        match ended {
+            Some((status, _)) if found.is_some() => break status,
+            // 残った子孫を止めると、出力が閉じて、それまでに書いたものが届く。
+            Some((_, at)) if at.elapsed() >= GRACE => running.stop_descendants(),
+            None if found.is_some() => thread::sleep(Duration::from_millis(1)),
+            _ => {}
         }
     };
     running.is_done = true;
@@ -159,19 +170,22 @@ pub fn run(call: Call, cancelled: &AtomicBool) -> Result<Finished, Failure> {
     })
 }
 
-/// `source` を `limit` まで、別のスレッドで読む。
+/// `source` の初めの `limit` までを、別のスレッドで読む。
 fn collect(
     source: Option<impl Read + Send + 'static>,
     limit: usize,
 ) -> io::Result<Receiver<Vec<u8>>> {
     let (sender, receiver) = channel();
-    if let Some(source) = source {
+    if let Some(mut source) = source {
         thread::Builder::new()
             .name("child output".into())
             .spawn(move || {
                 let mut found = Vec::new();
-                source.take(limit as u64).read_to_end(&mut found).ok();
+                let mut wanted = source.by_ref().take(limit as u64);
+                wanted.read_to_end(&mut found).ok();
                 sender.send(found).ok();
+                // 閉じると、まだ書いているコマンドが止まってしまう。
+                io::copy(&mut source, &mut io::sink()).ok();
             })?;
     }
     Ok(receiver)
@@ -183,6 +197,16 @@ struct Running {
     is_done: bool,
 }
 
+impl Running {
+    fn stop_descendants(&self) {
+        #[cfg(unix)]
+        {
+            let id = rustix::process::Pid::from_child(&self.child);
+            rustix::process::kill_process_group(id, rustix::process::Signal::KILL).ok();
+        }
+    }
+}
+
 impl Drop for Running {
     fn drop(&mut self) {
         if self.is_done {
@@ -191,8 +215,7 @@ impl Drop for Running {
         #[cfg(unix)]
         {
             let id = rustix::process::Pid::from_child(&self.child);
-            let kill = |signal| rustix::process::kill_process_group(id, signal);
-            kill(rustix::process::Signal::TERM).ok();
+            rustix::process::kill_process_group(id, rustix::process::Signal::TERM).ok();
             let deadline = Instant::now() + GRACE;
             while Instant::now() < deadline {
                 if let Ok(Some(_)) = self.child.try_wait() {
@@ -200,9 +223,9 @@ impl Drop for Running {
                 }
                 thread::sleep(TICK);
             }
-            // 先に終わったコマンドの、残した子孫も止める。
-            kill(rustix::process::Signal::KILL).ok();
         }
+        // 先に終わったコマンドの、残した子孫も止める。
+        self.stop_descendants();
         self.child.kill().ok();
         self.child.wait().ok();
     }
