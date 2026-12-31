@@ -183,6 +183,21 @@ fn descendants_are_stopped_too() {
     }
 }
 
+/// 出力を閉じて裏に残ったものも、コマンドが終われば止める。
+#[test]
+fn descendants_do_not_outlive_a_finished_command() {
+    let finished = finish(shell(
+        "sleep 30 </dev/null >/dev/null 2>&1 & echo $!; exit 3",
+    ));
+    assert_eq!(finished.status.code(), Some(3));
+    let id = String::from_utf8(finished.output).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while is_alive(id.trim()) {
+        assert!(Instant::now() < deadline, "{id} が残った");
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
 /// 残った子孫が出力を開いたままでも、コマンドが終われば、すぐに答える。
 #[test]
 fn a_finished_command_does_not_wait_for_its_descendants() {

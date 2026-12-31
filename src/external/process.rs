@@ -174,19 +174,17 @@ pub fn run(call: Call, cancelled: &AtomicBool) -> Result<Finished, Failure> {
                 return Err(Failure::TooLarge);
             }
         }
-        if ended.is_none() {
-            let status = running.child.try_wait()?;
-            ended = status.map(|status| (status, Instant::now()));
+        if ended.is_none() && running.has_ended()? {
+            ended = Some(Instant::now());
         }
         match ended {
-            Some((status, _)) if found.is_some() => break status,
+            Some(_) if found.is_some() => break running.finish()?,
             // 残った子孫を止めると、出力が閉じて、それまでに書いたものが届く。
-            Some((_, at)) if at.elapsed() >= GRACE => running.stop_descendants(),
+            Some(at) if at.elapsed() >= GRACE => running.stop_descendants(),
             None if found.is_some() => thread::sleep(Duration::from_millis(1)),
             _ => {}
         }
     };
-    running.is_done = true;
     let errors = errors.recv_timeout(GRACE).unwrap_or_default();
     Ok(Finished {
         status,
@@ -244,6 +242,9 @@ fn collect(
 }
 
 /// 動いているコマンド。終わる前に手放すと、子孫ごと止める。
+///
+/// 終わりを見届ける（`wait`）と、その番号は、ほかのプロセスに使い回されうる。子孫をまとめて止めるのは、
+/// 必ずその前にする。
 struct Running {
     child: Child,
     is_done: bool,
@@ -273,6 +274,29 @@ impl Running {
         None
     }
 
+    /// コマンドそのものが終わったか。まだ見届けない。
+    #[cfg(unix)]
+    fn has_ended(&mut self) -> io::Result<bool> {
+        use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};
+
+        let id = WaitId::Pid(Pid::from_child(&self.child));
+        let options = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
+        Ok(waitid(id, options)?.is_some())
+    }
+
+    #[cfg(not(unix))]
+    fn has_ended(&mut self) -> io::Result<bool> {
+        Ok(self.child.try_wait()?.is_some())
+    }
+
+    /// 終わったコマンドの、残した子孫を止め、終わりを見届ける。
+    fn finish(&mut self) -> io::Result<ExitStatus> {
+        self.stop_descendants();
+        let status = self.child.wait()?;
+        self.is_done = true;
+        Ok(status)
+    }
+
     fn stop_descendants(&self) {
         #[cfg(unix)]
         {
@@ -292,10 +316,7 @@ impl Drop for Running {
             let id = rustix::process::Pid::from_child(&self.child);
             rustix::process::kill_process_group(id, rustix::process::Signal::TERM).ok();
             let deadline = Instant::now() + GRACE;
-            while Instant::now() < deadline {
-                if let Ok(Some(_)) = self.child.try_wait() {
-                    break;
-                }
+            while Instant::now() < deadline && !self.has_ended().unwrap_or(true) {
                 thread::sleep(TICK);
             }
         }
