@@ -33,7 +33,13 @@ impl DerefMut for Client {
 
 impl Client {
     pub fn start() -> Self {
-        let server = Command::new(env!("CARGO_BIN_EXE_bash-taso-lsp"));
+        Self::start_with(&[])
+    }
+
+    /// 環境変数を足して起動する。
+    pub fn start_with(variables: &[(&str, &str)]) -> Self {
+        let mut server = Command::new(env!("CARGO_BIN_EXE_bash-taso-lsp"));
+        server.envs(variables.iter().copied());
         Self(base::Client::start(server, "shellscript", rules::check_use))
     }
 
