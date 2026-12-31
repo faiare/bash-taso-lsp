@@ -269,6 +269,8 @@ enum State {
 struct Reading {
     /// 読み終えると、ここまでの変更が索引に入る。
     round: u64,
+    /// [`Server::affects_answers`] を引き継いだもの。
+    affects_answers: bool,
     cancelled: Arc<AtomicBool>,
 }
 
@@ -325,6 +327,8 @@ struct Server {
     reading: Option<Reading>,
     /// 次の回で読み直すパス。
     changed: HashSet<PathBuf>,
+    /// `changed` に、索引が同じでも、ほかの文書の診断などを変えうるものがある。
+    affects_answers: bool,
     /// 次の回で、すべてを読み直す。
     is_stale: bool,
 
@@ -377,6 +381,7 @@ impl Server {
             applied: 0,
             reading: None,
             changed: HashSet::new(),
+            affects_answers: false,
             is_stale: false,
             registers_watchers: workspace["didChangeWatchedFiles"]["dynamicRegistration"] == true,
             watched: None,
@@ -649,11 +654,9 @@ impl Server {
                     Some(text)
                 });
             }
-            // ほかの文書の ShellCheck は、ディスクのファイルを読む。
             DidSaveTextDocument::METHOD => {
                 let uri = params::<DidSaveTextDocument>(sent)?.text_document.uri;
-                self.snapshot.tools.disk_changed();
-                self.reload(uri::to_path(&uri));
+                self.disk_changed(uri::to_path(&uri).into_iter().collect());
             }
             DidCloseTextDocument::METHOD => {
                 let uri = params::<DidCloseTextDocument>(sent)?.text_document.uri;
@@ -668,9 +671,9 @@ impl Server {
             }
             DidChangeWatchedFiles::METHOD => {
                 let changes = params::<DidChangeWatchedFiles>(sent)?.changes;
-                self.snapshot.tools.disk_changed();
                 let paths = changes.iter();
-                self.reload(paths.filter_map(|change| uri::to_path(&change.uri)));
+                let paths = paths.filter_map(|change| uri::to_path(&change.uri));
+                self.disk_changed(paths.collect());
             }
             DidChangeConfiguration::METHOD => {
                 if self.has_settings {
@@ -768,6 +771,33 @@ impl Server {
 
     // ディスクの内容。
 
+    /// ディスクの `paths` が変わった。
+    fn disk_changed(&mut self, paths: Vec<PathBuf>) {
+        if paths.iter().any(|path| self.may_be_read(path)) {
+            self.snapshot.tools.disk_changed();
+            self.affects_answers = true;
+        }
+        self.reload(paths);
+    }
+
+    /// `path` の中身が、ほかの文書の診断に使われうるか。開いている文書そのものの診断は、ディスクを見ない。
+    ///
+    /// ほかの文書の ShellCheck は、ディスクのファイルを読む。索引が行き先を知らない `source` もたどるので、
+    /// 開いている文書に名前が書かれていれば、使われうるとみなす。
+    fn may_be_read(&self, path: &Path) -> bool {
+        let documents = &self.snapshot.documents;
+        let Some(name) = path.file_stem().and_then(|name| name.to_str()) else {
+            return true;
+        };
+        // 索引ができるまでは、つながりが分からない。
+        if !self.is_indexed || !documents.contains_key(path) || name.ends_with("shellcheckrc") {
+            return true;
+        }
+        let mut others = documents.iter().filter(|(other, _)| *other != path);
+        others.any(|(_, document)| document.text.as_str().contains(name))
+            || !self.snapshot.index.linked(path, false).is_empty()
+    }
+
     /// 作業フォルダーのすべてを読み直す。
     fn start_indexing(&mut self) {
         self.starts_reading = true;
@@ -793,7 +823,7 @@ impl Server {
         if self.reporting == Reporting::Begun && !self.is_stale {
             self.end_report();
         }
-        self.finish_reading();
+        self.finish_reading(true);
         self.refresh();
     }
 
@@ -1010,6 +1040,7 @@ impl Server {
         let cancelled = Arc::<AtomicBool>::default();
         self.reading = Some(Reading {
             round: self.received,
+            affects_answers: std::mem::take(&mut self.affects_answers),
             cancelled: cancelled.clone(),
         });
         let changed = std::mem::take(&mut self.changed);
@@ -1038,24 +1069,33 @@ impl Server {
     }
 
     fn reloaded(&mut self, reloaded: Reloaded) {
+        let mut is_changed = self
+            .reading
+            .as_ref()
+            .is_some_and(|reading| reading.affects_answers);
         for file in reloaded.files {
             // 開いている文書は、ディスクより優先する。行き先を確かめ直したものだけを受け取る。
-            if let Some(document) = self.snapshot.documents.get(&*file.path) {
-                let summary = Summary::new(&document.tree, &file.path);
-                let summary = summary.resolved(&file.path, &self.snapshot.folders, None);
-                let index = Arc::make_mut(&mut self.snapshot.index);
-                index.set(file.path, Some(Arc::new(summary)));
-            } else {
-                let index = Arc::make_mut(&mut self.snapshot.index);
-                index.set(file.path, file.after);
-            }
+            let after = match self.snapshot.documents.get(&*file.path) {
+                Some(document) => {
+                    let summary = Summary::new(&document.tree, &file.path);
+                    let summary = summary.resolved(&file.path, &self.snapshot.folders, None);
+                    Some(Arc::new(summary))
+                }
+                None => file.after,
+            };
+            is_changed |= Arc::make_mut(&mut self.snapshot.index).set(file.path, after);
         }
-        self.finish_reading();
-        self.refresh();
+        self.finish_reading(is_changed);
+        if is_changed {
+            self.refresh();
+        }
     }
 
-    fn finish_reading(&mut self) {
-        self.snapshot_changed(Change::Files);
+    /// `is_changed` は、作りかけの答えを使えなくする変更があったか。
+    fn finish_reading(&mut self, is_changed: bool) {
+        if is_changed {
+            self.snapshot_changed(Change::Files);
+        }
         if let Some(read) = self.reading.take() {
             self.applied = read.round;
         }

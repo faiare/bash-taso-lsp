@@ -453,9 +453,14 @@ exit 1
         let input = fs::read_to_string(fake.directory.join("input")).unwrap();
         assert_eq!(input, "a=1\n");
 
-        // ディスクが変われば、`source` するファイルも変わったかもしれない。
+        // 自分を保存しただけでは、調べ直さない。
         let document = json!({"textDocument": {"uri": uri(&fake.path)}});
         fake.client.notify("textDocument/didSave", &document);
+        assert_eq!(fake.diagnose().len(), 1);
+        assert_eq!(fake.runs(), 1);
+        // ほかのファイルが変われば、`source` するファイルも変わったかもしれない。
+        let other = fake.path.with_file_name("other.sh");
+        fake.client.file_changed(&other, 2);
         assert_eq!(fake.diagnose().len(), 1);
         assert_eq!(fake.runs(), 2);
         let program = fake.directory.join("shellcheck");

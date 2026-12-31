@@ -298,7 +298,7 @@ fn waiting_requests_are_answered_in_order() {
     assert!(distance < COUNT * 10, "{distance}");
 }
 
-/// 索引が変わりうるたびに、診断を尋ね直すように頼む。
+/// 診断が変わりうるたびに、尋ね直すように頼む。
 #[test]
 fn diagnostics_are_refreshed_when_files_change() {
     let root = project("refresh", &[("a.sh", "a=1\n"), ("sub/b.sh", "b=1\n")]);
@@ -317,8 +317,10 @@ fn diagnostics_are_refreshed_when_files_change() {
     client.did_open(&path, "opened=1\n");
     client.did_change(&path, &json!([{"text": "edited=1\n"}]));
     assert_eq!(refreshed(&mut client, &path), 0);
+    // 保存も、ほかの文書から読み込まれないものなら同じ。知らせが 2 通りで届いても変わらない。
     client.notify("textDocument/didSave", &document(&path));
-    assert_eq!(refreshed(&mut client, &path), 1);
+    client.file_changed(&path, 2);
+    assert_eq!(refreshed(&mut client, &path), 0);
     client.did_close(&path);
     assert_eq!(refreshed(&mut client, &path), 1);
 
@@ -326,6 +328,41 @@ fn diagnostics_are_refreshed_when_files_change() {
     client.file_changed(&path, 2);
     ready(&mut client, &path);
     assert!(client.others.is_empty(), "{:?}", client.others);
+}
+
+/// 保存したものを、ほかの文書の ShellCheck が読みうるなら、尋ね直すように頼む。
+#[test]
+fn saved_files_that_others_read_refresh_the_diagnostics() {
+    let root = project(
+        "refresh_read",
+        &[
+            ("lib.sh", "a=1\n"),
+            ("known.sh", "source ./lib.sh\n"),
+            ("quiet.sh", ""),
+            ("other.sh", ""),
+        ],
+    );
+    let (lib, quiet) = (root.join("lib.sh"), root.join("quiet.sh"));
+    let mut client = Client::open(&root, &refreshing());
+    assert_eq!(refreshed(&mut client, &lib), 1);
+    let saved = |client: &mut Client, path: &Path| {
+        client.notify("textDocument/didSave", &document(path));
+        refreshed(client, path)
+    };
+    client.did_open(&lib, "a=1\n");
+    client.did_open(&quiet, "b=1\n");
+    // 開いていない `known.sh` が読み込む。
+    assert_eq!(saved(&mut client, &lib), 1);
+    assert_eq!(saved(&mut client, &quiet), 0);
+    // 索引は、見つからなくてよいと書かれた `source` をたどらない。
+    let other = root.join("other.sh");
+    client.did_open(&other, "# shellcheck disable=SC1091\nsource ./quiet.sh\n");
+    assert_eq!(saved(&mut client, &quiet), 1);
+    assert_eq!(saved(&mut client, &other), 0);
+    // ShellCheck の設定は、`source` されなくても使われる。
+    let settings = root.join(".shellcheckrc");
+    client.did_open(&settings, "disable=SC2086\n");
+    assert_eq!(saved(&mut client, &settings), 1);
 }
 
 /// 相手が応えるまでは、何度変わっても、頼むのは 1 度だけ。
