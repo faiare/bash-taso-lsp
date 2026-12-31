@@ -747,12 +747,13 @@ impl Server {
         }
     }
 
-    /// `source` の行き先で、まだ知らないファイルを読む。
-    fn load_sourced(&mut self) {
+    /// `source` の行き先で、まだ知らないファイルを読む。あったかを返す。
+    fn load_sourced(&mut self) -> bool {
         let missing = self.snapshot.index.missing();
         if !missing.is_empty() {
             self.reload(missing.iter().map(|path| path.to_path_buf()));
         }
+        !missing.is_empty()
     }
 
     /// 開いているファイルの内容が変わった。前の内容の位置を尋ねた要求には、もう答えられない。
@@ -953,7 +954,11 @@ impl Server {
             return;
         }
         self.start_indexing();
-        // 待たせていた要求にも、読み終えてから答える。
+        self.wait_for_reading();
+    }
+
+    /// 待たせていた要求にも、いま頼んである分を読み終えてから答える。
+    fn wait_for_reading(&mut self) {
         for request in self.requests.values_mut() {
             if request.state == State::Waiting {
                 request.needs = self.received;
@@ -1059,8 +1064,10 @@ impl Server {
         if let Some(read) = self.reading.take() {
             self.applied = read.round;
         }
-        // 読む間に開いた文書の行き先。
-        self.load_sourced();
+        // 読む間に開いた文書の行き先。待たせていた要求にも、それを読み終えてから答える。
+        if self.load_sourced() {
+            self.wait_for_reading();
+        }
         self.start_reading();
         self.start_ready();
     }
