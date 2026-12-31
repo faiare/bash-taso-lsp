@@ -10,6 +10,15 @@ use crate::syntax::Tree;
 /// 行 `line` のすぐ上に続くコメント。`#` と、その後ろの空白 1 つを除く。
 #[must_use]
 pub fn comment_above(tree: &Tree, line: u32) -> Option<String> {
+    comment_between(tree, line, |_| false)
+}
+
+/// [`comment_above`] の、`stops` に当たる行より下だけ。
+pub(crate) fn comment_between(
+    tree: &Tree,
+    line: u32,
+    stops: impl Fn(u32) -> bool,
+) -> Option<String> {
     let line_at = |line: u32| {
         let start = tree.line_start(line) as usize;
         let end = tree.line_start(line + 1) as usize;
@@ -20,7 +29,8 @@ pub fn comment_above(tree: &Tree, line: u32) -> Option<String> {
         let text = text.strip_prefix(char::is_whitespace).unwrap_or(text);
         Some(text.trim_end())
     };
-    let above = (0..line).rev().map_while(comment);
+    let above = (0..line).rev().take_while(|line| !stops(*line));
+    let above = above.map_while(comment);
     let mut lines: Vec<&str> = above.collect();
     lines.reverse();
     (!lines.is_empty()).then(|| lines.join("\n"))

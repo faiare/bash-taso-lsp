@@ -8,7 +8,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use crate::declarations::{self, Symbol};
-use crate::describe::comment_above;
+use crate::describe::comment_between;
 use crate::folders::Folders;
 use crate::sourcing::{self, Finder, SourceCommand};
 use crate::syntax::Tree;
@@ -33,17 +33,18 @@ impl Summary {
     /// `source` の行き先は、まだ探していない。
     #[must_use]
     pub fn new(tree: &Tree, path: &Path) -> Self {
-        let mut last: Option<(u32, Option<Arc<str>>)> = None;
-        let mut comment = |line: u32| match &last {
-            Some((known, comment)) if *known == line => comment.clone(),
-            _ => {
-                let comment = comment_above(tree, line).map(Arc::from);
-                last = Some((line, comment.clone()));
-                comment
-            }
+        let symbols = declarations::global(tree);
+        // 複数行の文字列の中の `# $(a=1)` のような行が続くと、前のすべてを、行ごとに写してしまう。宣言の
+        // ある行はコメントでないので、そこで止める。
+        let lines: HashSet<u32> = symbols.iter().map(|symbol| symbol.line).collect();
+        let mut comments: HashMap<u32, Option<Arc<str>>> = HashMap::new();
+        let mut comment = |line: u32| {
+            let comment = comments.entry(line).or_insert_with(|| {
+                comment_between(tree, line, |line| lines.contains(&line)).map(Arc::from)
+            });
+            comment.clone()
         };
-        let symbols = declarations::global(tree).into_iter();
-        let symbols = symbols.map(|symbol| Declared {
+        let symbols = symbols.into_iter().map(|symbol| Declared {
             comment: comment(symbol.line),
             symbol,
         });
@@ -68,7 +69,7 @@ impl Summary {
         self
     }
 
-    fn targets(&self) -> impl Iterator<Item = &Arc<Path>> {
+    pub(crate) fn targets(&self) -> impl Iterator<Item = &Arc<Path>> {
         self.sources
             .iter()
             .filter_map(|source| source.target.as_ref())

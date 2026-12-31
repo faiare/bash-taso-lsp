@@ -209,3 +209,15 @@ fn large_files_are_summarized_quickly() {
     let elapsed = start.elapsed();
     assert!(elapsed < Duration::from_secs(5), "{elapsed:?}");
 }
+
+/// 複数行の文字列の中では、`#` で始まる行も宣言になる。前の行のすべてを、行ごとに写さない。
+#[test]
+fn comments_do_not_pile_up() {
+    let lines = (0..5000).map(|at| format!("# $(a{at}=1)\n"));
+    let source = format!("x=\"\n{}\"\n", lines.collect::<String>());
+    let summary = Summary::new(&Tree::parse(&*source), Path::new("/a.sh"));
+    assert_eq!(summary.symbols.len(), 5001);
+    let comments = summary.symbols.iter();
+    let comments = comments.filter_map(|declared| declared.comment.as_deref());
+    assert!(comments.map(str::len).sum::<usize>() <= source.len());
+}
