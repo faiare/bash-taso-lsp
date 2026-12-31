@@ -38,6 +38,8 @@ const DIALECTS: [&str; 5] = ["sh", "bash", "dash", "ksh", "busybox"];
 pub struct Request {
     pub program: OsString,
     pub arguments: Vec<OsString>,
+    /// 動かすディレクトリ。標準入力から読む ShellCheck は、ここから上に `.shellcheckrc` を探す。
+    pub directory: Option<PathBuf>,
     pub source: Arc<str>,
 }
 
@@ -71,16 +73,22 @@ impl Request {
         }
         // `file:` でない文書には、ディスクの場所がない。
         let directory = path.is_absolute().then(|| path.parent()).flatten();
-        for directory in folders.root_of(path).into_iter().chain(directory) {
+        let sources = folders.root_of(path).into_iter().chain(directory);
+        for directory in sources {
             let mut argument = OsString::from("--source-path=");
             argument.push(directory);
             arguments.push(argument);
         }
         arguments.extend(settings.shellcheck_arguments.iter().map(Into::into));
         arguments.push("-".into());
+        // 相対パスのコマンドは、サーバーのディレクトリから探す。まだ保存されていないディレクトリもありうる。
+        let program = Path::new(&settings.shellcheck_path);
+        let is_moved = program.is_absolute() || program.components().count() == 1;
+        let directory = directory.filter(|directory| is_moved && directory.is_dir());
         Some(Self {
-            program: settings.shellcheck_path.clone().into(),
+            program: program.into(),
             arguments,
+            directory: directory.map(Into::into),
             source: source.clone(),
         })
     }
@@ -386,11 +394,13 @@ fn run(request: &Request, cancelled: &AtomicBool) -> Result<Vec<Finding>, Unusab
     let Request {
         program,
         arguments,
+        directory,
         source,
     } = request;
     log!(Debug, "ShellCheck: running {program:?} {arguments:?}");
     let mut call = Call::new(program).arguments(arguments);
     call.input = source.as_bytes().to_vec();
+    call.directory.clone_from(directory);
     call.timeout = TIMEOUT;
     let because = |reason, message| Err(Unusable::Because(reason, message));
     // 誤りを見つけたときも 0 で終わらないので、終了コードでなく、出力を読めるかで決める。

@@ -6,13 +6,13 @@ pub mod executables;
 pub mod explainshell;
 pub mod options;
 pub mod process;
-pub mod shfmt;
 pub mod shellcheck;
+pub mod shfmt;
 
 use crate::documentation::Documentation;
 use executables::Executables;
-use shfmt::Shfmt;
 use shellcheck::Shellcheck;
+use shfmt::Shfmt;
 
 /// サーバーの動く間、写しどうしで共有するもの。どれも、別のスレッドから使える。
 #[derive(Default)]

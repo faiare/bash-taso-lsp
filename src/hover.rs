@@ -3,6 +3,7 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use crate::completion::{BUILTINS, RESERVED_WORDS};
 use crate::declarations::SymbolKind;
 use crate::describe::{describe, fenced};
 use crate::documentation::documentation;
@@ -11,20 +12,6 @@ use crate::html;
 use crate::log::log;
 use crate::origin::{Origin, symbol_at, word_at};
 use crate::syntax::{Kind, Node};
-
-/// 組み込みコマンドと予約語。同じ名前の宣言があっても、コマンドの説明を見せる。
-const SHELL_WORDS: &[&str] = &[
-    // `compgen -b`。
-    ".", ":", "[", "alias", "bg", "bind", "break", "builtin", "caller", "cd", "command", "compgen",
-    "compopt", "complete", "continue", "declare", "dirs", "disown", "echo", "enable", "eval",
-    "exec", "exit", "export", "false", "fc", "fg", "getopts", "hash", "help", "history", "jobs",
-    "kill", "let", "local", "logout", "popd", "printf", "pushd", "pwd", "read", "readonly",
-    "return", "set", "shift", "shopt", "source", "suspend", "test", "times", "trap", "true",
-    "type", "typeset", "ulimit", "umask", "unalias", "unset", "wait",
-    // https://www.gnu.org/software/bash/manual/html_node/Reserved-Word-Index.html
-    "!", "[[", "]]", "{", "}", "case", "do", "done", "elif", "else", "esac", "fi", "for",
-    "function", "if", "in", "select", "then", "time", "until", "while",
-];
 
 /// ホバーに要るもの。
 pub struct Request<'a> {
@@ -66,7 +53,7 @@ pub fn hover(request: &Request, cancelled: &AtomicBool) -> Option<String> {
 
     let declared = origin.declared(word, offset);
     if !is_variable
-        && (SHELL_WORDS.contains(&word) || declared.is_empty() && tools.executables.contains(word))
+        && (is_shell_word(word) || declared.is_empty() && tools.executables.contains(word))
     {
         let found = documentation(tools, word, cancelled)?;
         return Some(if markdown {
@@ -86,6 +73,11 @@ pub fn hover(request: &Request, cancelled: &AtomicBool) -> Option<String> {
         .next()
         .is_none()
         .then(|| describe(origin, &only, markdown))
+}
+
+/// 組み込みコマンドか予約語か。同じ名前の宣言があっても、コマンドの説明を見せる。
+fn is_shell_word(word: &str) -> bool {
+    BUILTINS.contains(&word) || RESERVED_WORDS.contains(&word)
 }
 
 /// `$!` や `${!a}` の `!` のような、展開の一部か。同じ綴りの予約語ではない。

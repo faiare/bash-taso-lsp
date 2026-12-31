@@ -294,6 +294,24 @@ fn real_sources_are_followed() {
     assert_eq!(found[0]["code"], "SC2154");
 }
 
+/// 文書のあるディレクトリから上の `.shellcheckrc` に従う。
+#[test]
+fn real_settings_near_the_document_are_used() {
+    if !has_shellcheck() {
+        return;
+    }
+    let text = "#!/bin/bash\necho $foo\n";
+    let files = [
+        ("sub/a.sh", text),
+        ("sub/.shellcheckrc", "disable=SC2086,SC2154\n"),
+    ];
+    let root = project("diagnostics-rc", &files);
+    let path = root.join("sub/a.sh");
+    let mut client = Client::open(&root, &json!({}));
+    client.did_open(&path, text);
+    assert_eq!(diagnose(&mut client, &path), Vec::<Value>::new());
+}
+
 #[cfg(unix)]
 mod fake {
     use std::fs;
@@ -306,6 +324,7 @@ mod fake {
     /// 起動するたびに `runs` に 1 行足し、`output` を返す。入力に `hold` があれば、終わらない。
     const SCRIPT: &str = r#"#!/bin/sh
 cd "$(dirname "$0")" || exit
+echo $$ > process
 printf '%s\n' "$*" >> runs
 cat > input
 if grep -q hold input; then sleep 60; fi
@@ -482,6 +501,22 @@ exit 1
         assert_eq!(fake.client.response(id)["result"]["items"], json!([]));
         assert!(start.elapsed().as_secs() < 8, "止まるのを待った");
         assert_eq!(fake.runs(), 2);
+    }
+
+    #[test]
+    fn running_commands_are_stopped_before_the_end() {
+        let mut fake = Fake::open("diagnostics-end", "hold\n", &output(&[]), &json!({}));
+        let document = json!({"textDocument": {"uri": uri(&fake.path)}});
+        fake.client.send("textDocument/diagnostic", &document);
+        fake.wait_for_runs(1);
+        fake.client.notify("exit", &Value::Null);
+        fake.client.exit_code();
+        let process = fs::read_to_string(fake.directory.join("process")).unwrap();
+        let found = std::process::Command::new("ps")
+            .args(["-p", process.trim()])
+            .output()
+            .unwrap();
+        assert!(!found.status.success(), "残っている: {process}");
     }
 
     #[test]
