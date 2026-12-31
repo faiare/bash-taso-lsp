@@ -307,3 +307,15 @@ fn functions_can_be_called_before_they_are_defined_only_from_functions() {
         assert_eq!(definition(source, word, line), [0; 0], "{source}");
     }
 }
+
+/// 長い関数の名前を、中の宣言ごとに写さない。
+#[test]
+fn long_containers_are_cut() {
+    let name = "あ".repeat(10_000);
+    let tree = Tree::parse(format!("{name}() {{ a=1; }}\n"));
+    let found = declarations::all(&tree);
+    assert_eq!(*found[0].name, *name);
+    let container = found[1].container.as_deref().unwrap();
+    assert!(name.starts_with(container));
+    assert!((200..=256).contains(&container.len()));
+}

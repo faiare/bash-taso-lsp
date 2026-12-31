@@ -17,6 +17,9 @@ pub enum SymbolKind {
     Function,
 }
 
+/// 囲む関数の名前の、控える長さの上限。長い名前を、中の宣言ごとに写すと、メモリを使い切る。
+const MAX_CONTAINER: usize = 256;
+
 /// 宣言された変数か関数。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Symbol {
@@ -28,7 +31,7 @@ pub struct Symbol {
     pub name_range: TextRange,
     /// `range` の始まりの行。
     pub line: u32,
-    /// 宣言を囲む関数の名前。
+    /// 宣言を囲む関数の名前。長ければ、初めだけ。
     pub container: Option<Box<str>>,
 }
 
@@ -61,7 +64,10 @@ impl Symbol {
             range: node.range(),
             name_range: named.range(),
             line: node.line(),
-            container: container.map(|name| name.text().into()),
+            container: container.map(|name| {
+                let name = name.text();
+                name[..name.floor_char_boundary(MAX_CONTAINER)].into()
+            }),
         })
     }
 
