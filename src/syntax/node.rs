@@ -184,11 +184,6 @@ impl<'t> Node<'t> {
     }
 
     #[must_use]
-    pub fn last_child(self) -> Option<Self> {
-        self.children().last()
-    }
-
-    #[must_use]
     pub fn first_named_child(self) -> Option<Self> {
         self.named_children().next()
     }

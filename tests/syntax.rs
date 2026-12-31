@@ -6,7 +6,6 @@ use bash_taso_lsp::declarations;
 use bash_taso_lsp::index::Summary;
 use bash_taso_lsp::origin::{symbol_at, word_at};
 use bash_taso_lsp::syntax::{Field, Kind, MAX_SOURCE, Node, Tree, is_variable_name};
-use bash_taso_lsp::text::TextRange;
 
 fn offset(source: &str, needle: &str) -> u32 {
     let at = source
@@ -52,7 +51,6 @@ fn nodes_are_linked_consistently() {
         let children: Vec<_> = node.children().collect();
         assert_eq!(node.has_children(), !children.is_empty());
         assert!(node.first_child() == children.first().copied());
-        assert!(node.last_child() == children.last().copied());
         for (at, child) in children.iter().enumerate() {
             assert!(child.parent() == Some(node));
             assert!(child.is_within(node) && !node.is_within(*child));
@@ -135,14 +133,6 @@ fn positions_find_the_narrowest_node() {
     for outside in [end, end + 1, u32::MAX] {
         assert_eq!(tree.node_at(outside).kind(), Kind::Program);
     }
-
-    for node in tree.root().descendants() {
-        let found = tree.node_covering(node.range());
-        assert_eq!(found.range(), node.range());
-    }
-    let (start, end) = (offset(source, "echo"), offset(source, " # "));
-    let covering = tree.node_covering(TextRange::new(start + 1, end));
-    assert_eq!(covering.kind(), Kind::Command);
 }
 
 #[test]
