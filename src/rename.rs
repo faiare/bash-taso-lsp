@@ -11,6 +11,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use crate::completion::RESERVED_WORDS;
 use crate::declarations::SymbolKind;
 use crate::declarations::locals::locals;
 use crate::locale::{Locale, localized};
@@ -56,6 +57,17 @@ fn is_renamable(variable: &str) -> bool {
     variable != "_" && is_variable_name(variable)
 }
 
+/// 書いたままで 1 つの語になる名前か。本家は `$` だけを断るが、空白や `;` を入れると、別のコードになる。
+fn is_function_name(name: &str) -> bool {
+    let is_special = |letter: char| {
+        letter.is_whitespace() || letter.is_control() || "$`\"'\\()<>|&;*?[]=".contains(letter)
+    };
+    !name.is_empty()
+        && !name.starts_with(['#', '~'])
+        && !name.contains(is_special)
+        && !RESERVED_WORDS.contains(&name)
+}
+
 /// `new` を、`kind` のものの名前にできるか。
 ///
 /// # Errors
@@ -64,7 +76,7 @@ fn is_renamable(variable: &str) -> bool {
 pub fn check(kind: SymbolKind, new: &str) -> Result<(), Refusal> {
     match kind {
         SymbolKind::Variable if !is_renamable(new) => Err(Refusal::VariableName),
-        SymbolKind::Function if new.contains('$') => Err(Refusal::FunctionName),
+        SymbolKind::Function if !is_function_name(new) => Err(Refusal::FunctionName),
         _ => Ok(()),
     }
 }

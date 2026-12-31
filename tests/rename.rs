@@ -198,7 +198,7 @@ fn new_names_are_checked() {
         let checked = check_name(SymbolKind::Variable, new);
         assert_eq!(checked, Err(Refusal::VariableName), "{new}");
     }
-    for new in ["$", "new$name"] {
+    for new in ["$", "new$name", "", "a b", "a;b", "#a", "a()", "if"] {
         let checked = check_name(SymbolKind::Function, new);
         assert_eq!(checked, Err(Refusal::FunctionName), "{new}");
     }

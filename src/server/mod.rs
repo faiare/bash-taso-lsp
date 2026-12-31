@@ -3,9 +3,6 @@
 //! 状態を変えるのはメインループだけで、入力と裏の仕事の結果を 1 本の列（[`Event`]）で受け取る。
 //! 要求には、その時点の写し（[`Snapshot`]）を渡し、専用のスレッドで答えを作る。
 
-// UNPORTED: すべての機能を移植したら、この 2 行を消す。
-#![allow(dead_code)]
-
 mod actions;
 mod capabilities;
 mod completion;
