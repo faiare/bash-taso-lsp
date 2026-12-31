@@ -143,16 +143,21 @@ pub fn reload(
     });
     let paths: HashSet<Arc<Path>> = changed.iter().map(|path| Arc::from(&**path)).collect();
     let paths: HashSet<Arc<Path>> = paths.into_iter().chain(inside.cloned()).collect();
+    let mut count = index.files().count();
     for path in &paths {
+        let is_known = index.file(path).is_some();
+        if !is_known
+            && (count >= settings.background_analysis_max_files
+                || !collector.collects(folders, path))
+        {
+            continue;
+        }
         let Some(source) = read(path) else {
             after.set(path.clone(), None);
             continue;
         };
-        let is_wanted = index.file(path).is_some()
-            || (index.files().count() < settings.background_analysis_max_files
-                && collector.collects(folders, path)
-                && Dialect::of(&path.to_string_lossy(), &source).name.is_some());
-        if is_wanted {
+        if is_known || Dialect::of(&path.to_string_lossy(), &source).name.is_some() {
+            count += usize::from(!is_known);
             after.set(
                 path.clone(),
                 Some(Arc::new(summarize(path, source, folders))),

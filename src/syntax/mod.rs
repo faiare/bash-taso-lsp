@@ -28,6 +28,9 @@ const MAX_TIME: Duration = Duration::from_secs(2);
 const NAMED: u8 = 1;
 const BROKEN: u8 = 2;
 const MISSING: u8 = 4;
+const IN_SUBSHELL: u8 = 8;
+const IN_OTHER_PROCESS: u8 = 16;
+const IN_BACKGROUND: u8 = 32;
 
 /// ソースと構文木。
 ///
@@ -55,6 +58,8 @@ struct Data {
     after: u32,
     /// すぐ前の兄弟。なければ自分。
     previous: u32,
+    /// いちばん近い、関数の定義の祖先。なければ自分。
+    function: u32,
 }
 
 impl Tree {
@@ -66,7 +71,8 @@ impl Tree {
             .then(|| parse(&source))
             .flatten();
         let is_complete = parsed.is_some();
-        let nodes = parsed.map_or_else(empty, |tree| copy(&tree));
+        let mut nodes = parsed.map_or_else(empty, |tree| copy(&tree));
+        surround(&mut nodes);
         let ends = source
             .bytes()
             .enumerate()
@@ -171,6 +177,7 @@ fn empty() -> Box<[Data]> {
         parent: 0,
         after: 1,
         previous: 0,
+        function: 0,
     }])
 }
 
@@ -198,6 +205,7 @@ fn copy(tree: &tree_sitter::Tree) -> Box<[Data]> {
             parent: parents.last().copied().unwrap_or(id),
             after: id + 1,
             previous: previous.unwrap_or(id),
+            function: id,
         });
         if cursor.goto_first_child() {
             parents.push(id);
@@ -213,5 +221,31 @@ fn copy(tree: &tree_sitter::Tree) -> Box<[Data]> {
             nodes[parent as usize].after = count(&nodes);
             previous = Some(parent);
         }
+    }
+}
+
+/// 節ごとに、それを囲むものを書く。節ごとに祖先をたどると、深い入れ子で 2 乗の計算になる。
+fn surround(nodes: &mut [Data]) {
+    // 親は、必ず子より先にある。
+    for id in 1..nodes.len() {
+        let node = nodes[id];
+        let parent = nodes[node.parent as usize];
+        let is_top = parent.function == node.parent;
+        if parent.kind == Kind::FunctionDefinition {
+            nodes[id].function = node.parent;
+        } else if !is_top {
+            nodes[id].function = parent.function;
+        }
+        let around = match parent.kind {
+            Kind::Subshell => IN_SUBSHELL,
+            Kind::Pipeline | Kind::CommandSubstitution | Kind::ProcessSubstitution => {
+                IN_OTHER_PROCESS
+            }
+            _ => 0,
+        };
+        let is_last = node.after >= parent.after;
+        let is_background = !is_last && nodes[node.after as usize].kind == Kind::Ampersand;
+        let inherited = parent.flags & (IN_SUBSHELL | IN_OTHER_PROCESS | IN_BACKGROUND);
+        nodes[id].flags |= inherited | around | if is_background { IN_BACKGROUND } else { 0 };
     }
 }

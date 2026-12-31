@@ -13,7 +13,7 @@ pub fn locals(command: Node) -> Vec<Node> {
     if command.kind() != Kind::DeclarationCommand || !is_local_keyword(command) {
         return Vec::new();
     }
-    if command.ancestor(&[Kind::FunctionDefinition]).is_none() {
+    if command.function().is_none() {
         return Vec::new();
     }
     let mut found = Vec::new();

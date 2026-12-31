@@ -29,9 +29,10 @@ tree-sitter = { version = "0.27", default-features = false }
 # 節の種類と形が変わると移植した規則が狂うので、版を固定する。
 tree-sitter-bash = "=0.25.1"
 
-# 外部コマンドを、その子孫ごと止める。標準ライブラリの同じ機能は、まだ安定版にない。
+# 外部コマンドを、その子孫ごと止める。ファイルを実行できるかを確かめる。標準ライブラリの同じ機能は、まだ
+# 安定版にない。
 [target.'cfg(unix)'.dependencies]
-rustix = { version = "1.1", default-features = false, features = ["process", "std"] }
+rustix = { version = "1.1", default-features = false, features = ["fs", "process", "std"] }
 
 # 試験のクライアントと、LSP の仕様との照合。上と同じ版にする。
 [dev-dependencies]

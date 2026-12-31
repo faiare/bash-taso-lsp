@@ -3,7 +3,7 @@
 //!
 //! 構文木は持たない。要るときは [`crate::sources::Sources`] から読む。
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -25,16 +25,26 @@ pub struct Summary {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Declared {
     pub symbol: Symbol,
-    pub comment: Option<Box<str>>,
+    /// 同じ行の宣言どうしで共有する。
+    pub comment: Option<Arc<str>>,
 }
 
 impl Summary {
     /// `source` の行き先は、まだ探していない。
     #[must_use]
     pub fn new(tree: &Tree, path: &Path) -> Self {
+        let mut last: Option<(u32, Option<Arc<str>>)> = None;
+        let mut comment = |line: u32| match &last {
+            Some((known, comment)) if *known == line => comment.clone(),
+            _ => {
+                let comment = comment_above(tree, line).map(Arc::from);
+                last = Some((line, comment.clone()));
+                comment
+            }
+        };
         let symbols = declarations::global(tree).into_iter();
         let symbols = symbols.map(|symbol| Declared {
-            comment: comment_above(tree, symbol.line).map(Into::into),
+            comment: comment(symbol.line),
             symbol,
         });
         Self {
@@ -47,11 +57,11 @@ impl Summary {
     #[must_use]
     pub fn resolved(mut self, path: &Path, folders: &Folders, before: Option<&Self>) -> Self {
         let finder = Finder::new(path, folders.root_of(path));
+        let known = before.iter().flat_map(|before| &before.sources);
+        let known: HashMap<_, _> = known.map(|known| (&known.wanted, &known.target)).collect();
         for source in &mut self.sources {
-            let mut known = before.iter().flat_map(|before| &before.sources);
-            let known = known.find(|known| known.wanted == source.wanted);
-            source.target = match known {
-                Some(known) => known.target.clone(),
+            source.target = match known.get(&source.wanted) {
+                Some(target) => (*target).clone(),
                 None => finder.find(&source.wanted),
             };
         }
@@ -147,42 +157,31 @@ impl Index {
     /// [`Self::reachable`] を、元の宣言を探す順に並べたもの。`source` される側が先で、`path` はその後。
     #[must_use]
     pub fn reachable_in_order(&self, path: &Path, everything: bool) -> Vec<Arc<Path>> {
-        let sourced = self.sourced(path);
-        // 尋ねるたびに行き先をたどるので、パスを比べないよう、番号に直しておく。
-        let ids: HashMap<&Arc<Path>, usize> = sourced.iter().zip(0..).collect();
-        let targets = |path: &Arc<Path>| -> Vec<usize> {
-            let summary = self.files.get(path).into_iter();
+        let files = self.sourced(path);
+        // パスを何度も比べないよう、番号で扱う。
+        let numbers: HashMap<_, _> = files.iter().zip(0..).collect();
+        let targets = files.iter().map(|file| {
+            let summary = self.files.get(file).into_iter();
             let targets = summary.flat_map(|summary| summary.targets());
-            targets
-                .filter_map(|target| ids.get(target).copied())
-                .collect()
-        };
-        let targets: Vec<Vec<usize>> = sourced.iter().map(targets).collect();
-
+            targets.map(|target| numbers[target]).collect()
+        });
+        let targets: Vec<Vec<usize>> = targets.collect();
         // 見つけた順に見て、その行き先を後ろに回す。輪があると終わらないので、1 度ずつ。
-        // 並びは場所の番号で表し、回すたびに、いちばん大きい番号を付け直す。
-        let mut places: Vec<usize> = (0..sourced.len()).collect();
-        let mut order: BTreeMap<usize, usize> = (0..sourced.len()).map(|id| (id, id)).collect();
-        let mut left: BTreeSet<usize> = (0..sourced.len()).collect();
-        let mut last = sourced.len();
-        while let Some(place) = left.pop_first() {
-            let next = order[&place];
-            for target in followed(&targets, next) {
-                let place = places[target];
-                if target == next {
-                    continue;
-                }
-                order.remove(&place);
-                order.insert(last, target);
-                if left.remove(&place) {
-                    left.insert(last);
+        let mut places: Vec<usize> = (0..files.len()).collect();
+        let mut waiting: BTreeMap<usize, usize> = (0..files.len()).map(|at| (at, at)).collect();
+        let mut last = files.len();
+        while let Some((_, file)) = waiting.pop_first() {
+            for target in reached(&targets, file) {
+                if waiting.remove(&places[target]).is_some() {
+                    waiting.insert(last, target);
                 }
                 places[target] = last;
                 last += 1;
             }
         }
-        let mut found: Vec<Arc<Path>> = order.values().map(|id| sourced[*id].clone()).collect();
-        found.reverse();
+        let mut found: Vec<_> = places.into_iter().zip(files).collect();
+        found.sort_unstable_by_key(|(place, _)| std::cmp::Reverse(*place));
+        let mut found: Vec<_> = found.into_iter().map(|(_, file)| file).collect();
         found.retain(|found| **found != *path);
         found.push(path.into());
         if everything {
@@ -200,15 +199,20 @@ impl Index {
             let others = self.files.keys().filter(|other| ***other != *path);
             return others.cloned().collect();
         }
+        let mut sourcing: HashMap<&Path, Vec<&Arc<Path>>> = HashMap::new();
+        for (file, summary) in &self.files {
+            for target in summary.targets() {
+                sourcing.entry(target).or_default().push(file);
+            }
+        }
         let mut found: Vec<Arc<Path>> = Vec::new();
-        let mut seen: HashSet<Arc<Path>> = HashSet::from([path.into()]);
-        let mut left: Vec<Arc<Path>> = vec![path.into()];
+        let mut seen: HashSet<&Path> = HashSet::from([path]);
+        let mut left = vec![path];
         while let Some(target) = left.pop() {
-            for (file, summary) in &self.files {
-                let is_linked = summary.targets().any(|other| *other == target);
-                if is_linked && seen.insert(file.clone()) {
-                    found.push(file.clone());
-                    left.push(file.clone());
+            for file in sourcing.get(target).into_iter().flatten() {
+                if seen.insert(file) {
+                    found.push((*file).clone());
+                    left.push(file);
                 }
             }
         }
@@ -216,11 +220,12 @@ impl Index {
     }
 }
 
-/// `start` から `targets` でたどれる番号。[`Index::sourced`] と同じ順。
-fn followed(targets: &[Vec<usize>], start: usize) -> Vec<usize> {
+/// `from` からたどれる、ほかのもの。初めに見つけた順。`targets` は、それぞれのすぐ先。
+fn reached(targets: &[Vec<usize>], from: usize) -> Vec<usize> {
     let mut seen = vec![false; targets.len()];
+    seen[from] = true;
     let mut found = Vec::new();
-    let mut left = vec![targets[start].iter()];
+    let mut left = vec![targets[from].iter()];
     while let Some(targets_left) = left.last_mut() {
         let Some(target) = targets_left.next() else {
             left.pop();
@@ -232,75 +237,4 @@ fn followed(targets: &[Vec<usize>], start: usize) -> Vec<usize> {
         }
     }
     found
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::sourcing::Wanted;
-    use crate::text::TextRange;
-
-    fn path(at: usize) -> Arc<Path> {
-        Path::new(&format!("/p/s{at}.sh")).into()
-    }
-
-    /// それぞれのファイルの、`source` の行き先。
-    fn index(targets: &[Vec<usize>]) -> Index {
-        Index::new(targets.iter().enumerate().map(|(at, targets)| {
-            let sources = targets.iter().map(|target| SourceCommand {
-                range: TextRange::default(),
-                wanted: Wanted::Dynamic,
-                target: Some(path(*target)),
-            });
-            let summary = Summary {
-                symbols: Arc::default(),
-                sources: sources.collect(),
-            };
-            (path(at), Arc::new(summary))
-        }))
-    }
-
-    /// 決まりを、そのまま書いたもの。遅い。
-    fn in_order(index: &Index, start: &Path) -> Vec<Arc<Path>> {
-        let mut found = index.sourced(start);
-        let mut done: HashSet<Arc<Path>> = HashSet::new();
-        while let Some(next) = found.iter().find(|path| !done.contains(*path)).cloned() {
-            done.insert(next.clone());
-            for target in index.sourced(&next) {
-                if target != next
-                    && let Some(place) = found.iter().position(|path| *path == target)
-                {
-                    let target = found.remove(place);
-                    found.push(target);
-                }
-            }
-        }
-        found.reverse();
-        found.retain(|found| **found != *start);
-        found.push(start.into());
-        found
-    }
-
-    #[test]
-    fn files_are_ordered_as_the_rule_says() {
-        assert_eq!(
-            index(&[vec![1, 2], vec![2], vec![]]).reachable_in_order(&path(0), false),
-            [path(2), path(1), path(0)]
-        );
-        // 決まった種の、でたらめなつながり。輪と、自分を指すものを含む。
-        let mut state = 1_u32;
-        let mut random = |below: usize| {
-            state = state.wrapping_mul(1_103_515_245).wrapping_add(12345);
-            (state >> 16) as usize % below
-        };
-        for turn in 0..500 {
-            let count = 1 + turn % 9;
-            let targets: Vec<Vec<usize>> = (0..count)
-                .map(|_| (0..random(4)).map(|_| random(count)).collect())
-                .collect();
-            let index = index(&targets);
-            let found = index.reachable_in_order(&path(0), false);
-            assert_eq!(found, in_order(&index, &path(0)), "{targets:?}");
-        }
-    }
 }

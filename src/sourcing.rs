@@ -22,7 +22,7 @@ pub struct SourceCommand {
 }
 
 /// 書かれた行き先。
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Wanted {
     Path(Box<str>),
     /// 実行しないと決まらない。
