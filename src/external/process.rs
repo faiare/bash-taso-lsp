@@ -1,4 +1,4 @@
-//! 外部のコマンドの実行。時間と出力の量に上限があり、途中で取り消せる。
+//! 外部のコマンドの実行。時間とメモリと出力の量に上限があり、途中で取り消せる。
 //!
 //! シェルを通さず、引数の配列で渡す。止めるときは、コマンドの起動した子孫ごと止める。
 
@@ -20,6 +20,12 @@ const TICK: Duration = Duration::from_millis(10);
 /// 止めるように頼んでから、無理に止めるまでの時間。
 const GRACE: Duration = Duration::from_millis(500);
 
+/// メモリの使用量を初めに見るまでの時間。普通のコマンドは、それまでに終わる。
+const FIRST_LOOK: Duration = Duration::from_millis(500);
+
+/// メモリの使用量を見る間隔。
+const LOOK: Duration = Duration::from_millis(250);
+
 /// 起動するコマンド。
 pub struct Call {
     /// 名前だけなら、`PATH` の絶対パスの項目から探す。
@@ -34,6 +40,8 @@ pub struct Call {
     pub timeout: Duration,
     /// 標準出力の大きさの上限。
     pub max_output: usize,
+    /// 子孫と合わせた、メモリの使用量の上限。ときどき見るので、少しの間は超えうる。Windows では見ない。
+    pub max_memory: u64,
 }
 
 impl Call {
@@ -46,6 +54,7 @@ impl Call {
             variables: Vec::new(),
             timeout: Duration::from_secs(10),
             max_output: 16 << 20,
+            max_memory: 2 << 30,
         }
     }
 
@@ -76,6 +85,8 @@ pub enum Failure {
     TimedOut,
     /// 標準出力が、上限を超えた。
     TooLarge,
+    /// メモリの使用量が、上限を超えた。
+    TooMuchMemory,
     Io(io::Error),
 }
 
@@ -138,12 +149,19 @@ pub fn run(call: Call, cancelled: &AtomicBool) -> Result<Finished, Failure> {
     // 子孫がパイプを持ったまま残ることがあるので、出力の終わりと、コマンドの終わりを、別に見る。
     let mut found = None;
     let mut ended = None;
+    let mut next_look = Instant::now() + FIRST_LOOK;
     let status = loop {
         if is_cancelled() {
             return Err(Failure::Cancelled);
         }
         if Instant::now() >= deadline {
             return Err(Failure::TimedOut);
+        }
+        if ended.is_none() && Instant::now() >= next_look {
+            if running.memory().is_some_and(|used| used > call.max_memory) {
+                return Err(Failure::TooMuchMemory);
+            }
+            next_look = Instant::now() + LOOK;
         }
         if found.is_none() {
             match output.recv_timeout(TICK) {
@@ -232,6 +250,29 @@ struct Running {
 }
 
 impl Running {
+    /// 子孫と合わせた、メモリの使用量。分からなければ `None`。
+    #[cfg(unix)]
+    fn memory(&self) -> Option<u64> {
+        let mut command = Command::new("/bin/ps");
+        command.args(["-A", "-o", "pgid=", "-o", "rss="]);
+        let listed = command.stdin(Stdio::null()).stderr(Stdio::null()).output();
+        let listed = String::from_utf8(listed.ok()?.stdout).ok()?;
+        let group = self.child.id().to_string();
+        let used = listed.lines().filter_map(|line| {
+            let mut columns = line.split_whitespace();
+            // 単位は 1024 バイト。
+            let is_own = columns.next() == Some(&*group);
+            columns.next().filter(|_| is_own)?.parse::<u64>().ok()
+        });
+        Some(used.sum::<u64>() * 1024)
+    }
+
+    #[cfg(not(unix))]
+    #[expect(clippy::unused_self, reason = "Unix と形を揃える")]
+    fn memory(&self) -> Option<u64> {
+        None
+    }
+
     fn stop_descendants(&self) {
         #[cfg(unix)]
         {
