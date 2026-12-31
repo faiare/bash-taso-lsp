@@ -22,13 +22,6 @@ pub struct Origin<'a> {
     pub everything: bool,
 }
 
-/// ファイルの中の範囲。
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Place {
-    pub path: Arc<Path>,
-    pub range: TextRange,
-}
-
 /// 見えている宣言。
 #[derive(Clone, Debug)]
 pub struct Visible<'a> {

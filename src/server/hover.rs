@@ -1,13 +1,14 @@
-//! ホバーへの答え。
+//! ホバーへの答え。中身は [`crate::hover`] が作る。
 
 use std::sync::atomic::AtomicBool;
 
 use lsp_server::ResponseError;
-use lsp_types::{MarkupContent, MarkupKind};
+use lsp_types::{Hover, HoverContents, MarkupContent, MarkupKind};
 use serde_json::Value;
 
 use super::pointed::Pointed;
 use super::query::Answer;
+use crate::hover::{Request, hover};
 
 /// 相手の受け取れるもの。
 #[derive(Clone, Copy)]
@@ -39,8 +40,19 @@ pub fn markup(value: String, markdown: bool) -> MarkupContent {
 }
 
 /// 伝えることがなければ `null`。
-pub fn answer(pointed: &Pointed, _cancelled: &AtomicBool) -> Result<Answer, ResponseError> {
-    // UNPORTED(P3)
-    let _ = markup(String::new(), pointed.client.hover.markdown);
-    Answer::new(Value::Null, pointed.client.locale)
+pub fn answer(pointed: &Pointed, cancelled: &AtomicBool) -> Result<Answer, ResponseError> {
+    let client = pointed.client;
+    let markdown = client.hover.markdown;
+    let request = Request {
+        origin: pointed.origin(),
+        offset: pointed.offset,
+        tools: &pointed.snapshot.tools,
+        endpoint: &pointed.snapshot.settings.explainshell_endpoint,
+        markdown,
+    };
+    let found = hover(&request, cancelled).map(|text| Hover {
+        contents: HoverContents::Markup(markup(text, markdown)),
+        range: None,
+    });
+    Answer::new(found, client.locale)
 }

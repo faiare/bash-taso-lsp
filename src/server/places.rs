@@ -8,7 +8,6 @@ use lsp_types::{Location, Range, Uri};
 
 use super::position::Positions;
 use super::query::{Client, Snapshot};
-use crate::origin::Place;
 use crate::sources::Sources as _;
 use crate::text::TextRange;
 
@@ -38,20 +37,9 @@ impl<'a> Places<'a> {
         let positions = Positions::new(self.client.encoding, source.as_bytes(), ends.collect());
         Some(ranges.iter().map(|range| positions.range(*range)).collect())
     }
-
-    /// `places` の、ファイルごとの範囲。同じファイルのものは、続けて並べておく。読めないファイルのものは除く。
-    pub fn files(&mut self, places: &[Place]) -> Vec<(Uri, Vec<Range>)> {
-        let files = places.chunk_by(|one, other| one.path == other.path);
-        let files = files.filter_map(|file| {
-            let path = &file[0].path;
-            let ranges: Vec<_> = file.iter().map(|place| place.range).collect();
-            Some((self.snapshot.uri(path)?, self.ranges(path, &ranges)?))
-        });
-        files.collect()
-    }
 }
 
-/// [`Places::files`] の、1 つずつの場所。
+/// ファイルごとの範囲を、1 つずつの場所にしたもの。
 pub fn locations(files: &[(Uri, Vec<Range>)]) -> impl Iterator<Item = Location> + Clone {
     files.iter().flat_map(|(uri, ranges)| {
         let ranges = ranges.iter();

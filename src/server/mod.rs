@@ -3,9 +3,6 @@
 //! 状態を変えるのはメインループだけで、入力と裏の仕事の結果を 1 本の列（[`Event`]）で受け取る。
 //! 要求には、その時点の写し（[`Snapshot`]）を渡し、専用のスレッドで答えを作る。
 
-// UNPORTED: すべての機能を移植したら、この 2 行を消す。
-#![allow(dead_code)]
-
 mod actions;
 mod capabilities;
 mod completion;
@@ -95,6 +92,9 @@ const REFRESHING: &str = "bash-taso-lsp/refreshing";
 
 /// 相手の設定の答えを待って、要求に答え始めない時間の上限。普通は、すぐに届く。
 const SETTINGS_WAIT: Duration = Duration::from_secs(2);
+
+/// 終わる前に、外部のコマンドが止まるのを待つ時間の上限。止め方の猶予（`process`）より長くする。
+const STOP_WAIT: Duration = Duration::from_secs(1);
 
 /// メインループが受け取るもの。
 enum Event {
@@ -195,6 +195,7 @@ fn serve(
         match event {
             Ok(event) => {
                 if let Some(code) = server.handle(event) {
+                    server.stop(incoming);
                     return Ok(code);
                 }
             }
@@ -414,6 +415,28 @@ impl Server {
             Event::Answered { ticket, answer } => self.answered(ticket, answer),
         }
         None
+    }
+
+    /// 作りかけの答えをやめさせ、動いている外部のコマンドが止まるのを待つ。待つ時間には上限がある。
+    fn stop(&self, incoming: &Receiver<Event>) {
+        let deadline = Instant::now() + STOP_WAIT;
+        let mut running = HashSet::new();
+        for (ticket, request) in &self.requests {
+            if request.state != State::Waiting {
+                request.cancelled.store(true, Ordering::Relaxed);
+                running.insert(*ticket);
+            }
+        }
+        while !running.is_empty() {
+            let left = deadline.saturating_duration_since(Instant::now());
+            match incoming.recv_timeout(left) {
+                Ok(Event::Answered { ticket, .. }) => {
+                    running.remove(&ticket);
+                }
+                Ok(_) => {}
+                Err(_) => return,
+            }
+        }
     }
 
     fn exit_code(&self) -> ExitCode {
