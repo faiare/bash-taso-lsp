@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# 配る。
+set -euo pipefail
+
+DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# shellcheck source=../lib/log.sh
+source "$DIR/../lib/log.sh"
+source "$DIR/../lib/config.inc"
+
+usage() {
+  cat <<USAGE
+Usage: ${0##*/} [-n] [-t target] file...
+  default target: $DEFAULT_TARGET
+USAGE
+}
+
+dry_run=false
+target=$DEFAULT_TARGET
+while getopts "nt:h" option; do
+  case $option in
+    n) dry_run=true ;;
+    t) target=$OPTARG ;;
+    h)
+      usage
+      exit 0
+      ;;
+    *) usage >&2; exit 2 ;;
+  esac
+done
+shift $((OPTIND - 1))
+
+copy() {
+  local from=$1 to=$2
+  if [[ $dry_run == true ]]; then
+    log_info "would copy $from to $to"
+    return
+  fi
+  cp -- "$from" "$to" || die "cannot copy $from"
+  copied=$((copied + 1))
+}
+
+copied=0
+for file in "$@"; do
+  copy "$file" "$target"
+done
+log_info "copied $copied files"
+echo $target $copied

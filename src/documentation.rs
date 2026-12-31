@@ -187,6 +187,11 @@ fn plain(text: &str) -> String {
                 _ => {}
             },
             character if character.is_control() => {}
+            // man の改行しない空白。例のコマンドを写したときに、別の文字になる。
+            '\u{a0}' => {
+                found.push(' ');
+                column += 1;
+            }
             character => {
                 found.push(character);
                 column += 1;
@@ -245,6 +250,7 @@ mod tests {
             ("ab\tc\n\td", "ab      c\n        d"),
             ("\u{1b}[1;31mred\u{1b}[0m\r", "red"),
             ("\u{1b}]8;;https://x\u{1b}\\link\u{1b}]8;;\u{7}!", "link!"),
+            ("ls\u{a0}-l", "ls -l"),
             ("a\u{1b}", "a"),
             ("a\u{1b}[", "a"),
         ] {

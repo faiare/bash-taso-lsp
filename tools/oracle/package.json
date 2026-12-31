@@ -1,0 +1,11 @@
+{
+  "name": "bash-taso-lsp-oracle",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "dependencies": {
+    "bash-language-server": "5.8.1"
+  }
+}

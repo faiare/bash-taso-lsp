@@ -1,0 +1,2 @@
+# 改行そのものが試験の対象。
+tests/fixtures/syntax/crlf.sh -text
