@@ -66,6 +66,7 @@ pub fn describe(origin: &Origin, visible: &Visible, markdown: bool) -> String {
     }
     let comment = comment.map(|comment| format!("\n\n{}", fenced("txt", &comment)));
     let comment = comment.unwrap_or_default();
+    let (name, place) = (escaped(name), escaped(&place));
     format!("{kind}: **{name}** - *defined {place}*{comment}")
 }
 
@@ -80,6 +81,29 @@ pub fn fenced(language: &str, text: &str) -> String {
     }
     let fence = "`".repeat(3.max(longest + 1));
     format!("{fence}{language}\n{text}\n{fence}")
+}
+
+/// `text` を、Markdown の印として読まれないようにしたもの。
+///
+/// ファイルの名前には、どんな文字も使える。画像として読まれると、見ただけで外と通信する。
+fn escaped(text: &str) -> String {
+    let mut found = String::with_capacity(text.len());
+    let mut before = None;
+    let mut letters = text.chars().peekable();
+    while let Some(letter) = letters.next() {
+        let is_word = |letter: Option<char>| letter.is_some_and(char::is_alphanumeric);
+        let is_special = match letter {
+            // 語の中の `_` は、印にならない。
+            '_' => !is_word(before) || !is_word(letters.peek().copied()),
+            _ => "\\`*[]<>&~|".contains(letter),
+        };
+        if is_special {
+            found.push('\\');
+        }
+        found.push(if letter.is_control() { ' ' } else { letter });
+        before = Some(letter);
+    }
+    found
 }
 
 /// `directory` から見た `path`。
