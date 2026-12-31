@@ -589,3 +589,29 @@ fn the_index_survives_paths_that_do_not_exist() {
     let index = Index::new([(Arc::from(Path::new("/p/a.sh")), Arc::default())]);
     assert_eq!(ask(&index, Path::new("/none")), 0);
 }
+
+/// 長いパイプラインの途中で終わる文書。tree-sitter は、止められないまま、長さの 2 乗の時間とメモリを使う。
+#[test]
+fn a_pipeline_that_is_too_long_does_not_stop_the_server() {
+    let root = client::project("extreme-pipeline", &[("a.sh", ""), ("b.sh", "")]);
+    let (long, other) = (root.join("a.sh"), root.join("b.sh"));
+    let mut client = Client::open(&root, &json!({}));
+    client.did_open(&other, "f() { :; }\nf\n");
+
+    let start = Instant::now();
+    client.did_open(&long, &many("a# | ", 30_000));
+    for at in 0..20 {
+        let place = json!({"line": 0, "character": at});
+        let range = json!({"start": place, "end": place});
+        client.did_change(&long, &json!([{"range": range, "text": "x"}]));
+        client.definition(&long, (0, 1));
+    }
+    // ほかの文書には、いつもどおり答える。
+    assert_eq!(client.defined(&other, (1, 0)), [("b.sh".to_owned(), 0)]);
+    let elapsed = start.elapsed();
+    assert!(elapsed < Duration::from_secs(5), "{elapsed:?}");
+
+    // 短くすれば、すぐ元に戻る。
+    client.did_change(&long, &json!([{"text": "g() { :; }\ng\n"}]));
+    assert_eq!(client.defined(&long, (1, 0)), [("a.sh".to_owned(), 0)]);
+}

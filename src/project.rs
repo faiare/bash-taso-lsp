@@ -77,7 +77,11 @@ pub fn load(folders: &Folders, settings: &Settings, cancelled: &AtomicBool) -> I
 }
 
 fn summarize(path: &Path, source: String, folders: &Folders) -> Summary {
-    Summary::new(&Tree::parse(source), path).resolved(path, folders, None)
+    let tree = Tree::parse(source);
+    if !tree.is_complete() {
+        log!(Warning, "gave up parsing {}", path.display());
+    }
+    Summary::new(&tree, path).resolved(path, folders, None)
 }
 
 /// `source` の行き先を、残らず読む。読めないものは、何もないファイルとする。
