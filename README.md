@@ -52,6 +52,9 @@ An empty `shellcheckPath` or `shfmt.path` turns the program off. The server uses
 `explainshellEndpoint` is set; it then sends the hovered command to that server. Redirects are not followed, so
 set the final address.
 
+Files that are larger than 8 MiB or have more than 3000 pipes (`|`) are not parsed, so features that depend on
+the syntax return nothing for them.
+
 ## Installation
 
 Download an archive from the [releases](https://github.com/faiare/bash-taso-lsp/releases).
@@ -96,7 +99,8 @@ cargo clippy --all-targets -- -D warnings
 ```
 
 The server tests check every message against the official LSP 3.18 meta model. `tools/fuzz/fuzz.py` drives
-the server with random edits and requests.
+the server with random edits and requests. `tools/oracle` compares the answers with those of
+bash-language-server.
 
 ## License
 
