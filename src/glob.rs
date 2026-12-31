@@ -240,6 +240,7 @@ fn group(pattern: &[char], depth: usize) -> Option<(Vec<Vec<Token>>, usize)> {
     let is_brace = pattern.first() == Some(&'{');
     let separator = if is_brace { ',' } else { '|' };
     let mut open = Vec::new();
+    // 読むのは、選択肢が揃ってから。`{{{…}}}` を、深さごとに 2 度ずつ読むと、終わらない。
     let mut parts = Vec::new();
     let mut start = 1;
     let mut at = 0;
@@ -251,13 +252,16 @@ fn group(pattern: &[char], depth: usize) -> Option<(Vec<Vec<Token>>, usize)> {
             ')' | '}' if open.last() == Some(letter) => {
                 open.pop();
                 if open.is_empty() {
-                    parts.push(parse(&pattern[start..at], depth + 1));
-                    let is_choice = !is_brace || parts.len() > 1;
-                    return is_choice.then_some((parts, at + 1));
+                    parts.push(&pattern[start..at]);
+                    if is_brace && parts.len() == 1 {
+                        return None;
+                    }
+                    let parts = parts.into_iter().map(|part| parse(part, depth + 1));
+                    return Some((parts.collect(), at + 1));
                 }
             }
             _ if *letter == separator && open.len() == 1 => {
-                parts.push(parse(&pattern[start..at], depth + 1));
+                parts.push(&pattern[start..at]);
                 start = at + 1;
             }
             _ => {}
