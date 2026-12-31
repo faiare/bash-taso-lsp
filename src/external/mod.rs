@@ -4,6 +4,7 @@
 
 pub mod executables;
 pub mod explainshell;
+pub mod options;
 pub mod process;
 pub mod shfmt;
 pub mod shellcheck;
