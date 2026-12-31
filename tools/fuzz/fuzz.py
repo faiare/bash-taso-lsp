@@ -811,9 +811,13 @@ class Session:
         with Tried(self, after):
             place = position(after[document.uri], shifted, self.is_utf8)
             asked = {"textDocument": params["textDocument"], "position": place, "newName": old}
-            answer = self.server.ask("textDocument/rename", asked, SLOW_LIMIT)
+            answer = self.wait(self.server.send("textDocument/rename", asked), "rename")
+            if "error" in answer:
+                # 元の名前が `$a` を含むなど、新しい名前としては受け付けないもの。
+                self.checked["rename cannot be undone"] += 1
+                return
             versions = {uri: document.version for uri, document in self.documents.items()}
-            back = self.edits_in(answer or {}, versions)
+            back = self.edits_in(answer["result"] or {}, versions)
             texts = {uri: Text(self.text_of(uri), self.is_utf8).apply(back[uri]) for uri in back}
             for uri, text in before.items():
                 if texts.get(uri) != text.text:
