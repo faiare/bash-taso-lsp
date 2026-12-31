@@ -390,7 +390,8 @@ async function compareFile(servers, root, path, paths, options, tally) {
       textDocument,
       options: { tabSize, insertSpaces },
     })
-    const after = answers.map((answer) => (answer?.error ? answer : answer?.length ? [apply(text, answer)] : []))
+    // 空の配列は、整形済みで変わらないこと。`null` は、整形しなかったこと。
+    const after = answers.map((answer) => (answer?.error ? answer : answer ? [apply(text, answer)] : []))
     tally.add('formatting', `${name} ${JSON.stringify({ tabSize, insertSpaces })}`, ...after)
   }
 
