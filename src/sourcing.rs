@@ -202,7 +202,12 @@ impl<'a> Finder<'a> {
     /// 違うファイルとして際限なくたどれてしまう。相手の開いた文書と同じパスになるよう、起点より上のリンクは
     /// 書かれたままにする。
     fn without_links(&self, path: &Path) -> Option<Arc<Path>> {
-        let real = path.parent()?.canonicalize().ok()?;
+        let directory = path.parent()?;
+        // 起点か、その上のディレクトリなら、新しくたどったリンクはない。
+        if self.roots.iter().any(|root| root.starts_with(directory)) {
+            return None;
+        }
+        let real = directory.canonicalize().ok()?;
         let above = self.above.get_or_init(|| {
             let mut above: Vec<&Path> = Vec::new();
             for directory in self.roots.iter().flat_map(|root| root.ancestors()) {
