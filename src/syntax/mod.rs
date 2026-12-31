@@ -8,6 +8,7 @@ mod inputs;
 mod kind;
 mod node;
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::ops::ControlFlow;
 use std::sync::Arc;
@@ -21,6 +22,12 @@ use crate::text::TextRange;
 
 /// 解析するソースの大きさの上限。超えたら、何もない木にする。節は、1 バイトあたり 10 バイトほどになる。
 pub const MAX_SOURCE: usize = 8 << 20;
+
+/// 解析するソースの中の、パイプ（`||` でない `|`）の数の上限。超えたら、何もない木にする。
+///
+/// 閉じていないパイプラインがあると、tree-sitter が数の 2 乗のメモリを使い（1 万で 0.9 GB）、その間は
+/// 止められない。70 万バイトの `configure` でも、2500 ほど。
+pub const MAX_PIPES: usize = 4000;
 
 /// 解析にかけてよい時間。普通は 1 MB で 0.1 秒ほど。
 const MAX_TIME: Duration = Duration::from_secs(2);
@@ -63,13 +70,12 @@ struct Data {
 }
 
 impl Tree {
-    /// 大きすぎるか、解析に時間がかかりすぎれば、何もない木になる（[`Self::is_complete`] が偽）。
+    /// 大きすぎるか、パイプが多すぎるか、解析に時間がかかりすぎれば、何もない木になる（[`Self::is_complete`] が偽）。
     #[must_use]
     pub fn parse(source: impl Into<Arc<str>>) -> Self {
         let source = source.into();
-        let parsed = (source.len() <= MAX_SOURCE)
-            .then(|| parse(&source))
-            .flatten();
+        let is_small = source.len() <= MAX_SOURCE && pipes(&source) <= MAX_PIPES;
+        let parsed = is_small.then(|| parse(&source)).flatten();
         let is_complete = parsed.is_some();
         let mut nodes = parsed.map_or_else(empty, |tree| copy(&tree));
         surround(&mut nodes);
@@ -147,6 +153,14 @@ impl Tree {
     }
 }
 
+/// `||` でない `|` の数。
+fn pipes(source: &str) -> usize {
+    let runs = source.as_bytes().chunk_by(|a, b| a == b);
+    runs.filter(|run| run[0] == b'|')
+        .map(|run| run.len() % 2)
+        .sum()
+}
+
 fn parse(source: &str) -> Option<tree_sitter::Tree> {
     let mut parser = tree_sitter::Parser::new();
     parser
@@ -161,7 +175,13 @@ fn parse(source: &str) -> Option<tree_sitter::Tree> {
         }
     };
     let options = tree_sitter::ParseOptions::new().progress_callback(&mut check);
-    let bytes = source.as_bytes();
+    // 文法の C のコードは、NUL の続く所を 1 バイトずつ、終わりまで見直す。Bash も NUL を読み飛ばす。
+    let mut bytes = Cow::from(source.as_bytes());
+    if bytes.contains(&0) {
+        for byte in bytes.to_mut().iter_mut().filter(|byte| **byte == 0) {
+            *byte = b' ';
+        }
+    }
     let mut read = |at: usize, _| bytes.get(at..).unwrap_or_default();
     parser.parse_with_options(&mut read, None, Some(options))
 }

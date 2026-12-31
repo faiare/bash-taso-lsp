@@ -343,3 +343,27 @@ fn unclear_inputs_are_not_guessed() {
         assert_eq!(inputs(command), [""; 0], "{command}");
     }
 }
+
+/// tree-sitter が、大きくないソースで、時間かメモリを使い切るもの。
+#[test]
+fn sources_that_exhaust_the_parser_are_not_parsed() {
+    let start = Instant::now();
+    for (source, is_complete) in [
+        ("a|".repeat(100_000), false),
+        ("a|&{\n".repeat(100_000), false),
+        ("a|".repeat(3_000), true),
+        ("a||".repeat(20_000), true),
+        ("\0".repeat(300_000), true),
+        (")\r\0\\\0".repeat(50_000), true),
+    ] {
+        let shown: String = source.chars().take(5).collect();
+        assert_eq!(Tree::parse(source).is_complete(), is_complete, "{shown:?}");
+    }
+    let elapsed = start.elapsed();
+    assert!(elapsed < Duration::from_secs(10), "{elapsed:?}");
+    // NUL は、位置をずらさない。
+    let tree = Tree::parse("a=1\0\nb=2\n");
+    let names = tree.root().descendants();
+    let names = names.filter(|node| node.kind() == Kind::VariableName);
+    assert_eq!(names.map(|name| name.start()).collect::<Vec<_>>(), [0, 5]);
+}
