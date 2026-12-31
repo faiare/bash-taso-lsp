@@ -2,14 +2,17 @@
 //!
 //! シェルを通さず、引数の配列で渡す。止めるときは、コマンドの起動した子孫ごと止める。
 
+use std::env;
 use std::ffi::{OsStr, OsString};
 use std::io::{self, Read, Write as _};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::thread;
 use std::time::{Duration, Instant};
+
+use super::executables::is_executable;
 
 /// 取り消しを確かめる間隔。
 const TICK: Duration = Duration::from_millis(10);
@@ -19,6 +22,7 @@ const GRACE: Duration = Duration::from_millis(500);
 
 /// 起動するコマンド。
 pub struct Call {
+    /// 名前だけなら、`PATH` の絶対パスの項目から探す。
     pub program: OsString,
     pub arguments: Vec<OsString>,
     /// 標準入力に書くもの。
@@ -100,9 +104,12 @@ pub fn run(call: Call, cancelled: &AtomicBool) -> Result<Finished, Failure> {
         let message = format!("{} is not a directory", directory.display());
         return Err(Failure::Io(io::Error::other(message)));
     }
-    let mut command = Command::new(&call.program);
+    let path = absolute(&env::var_os("PATH").unwrap_or_else(|| DEFAULT_PATH.into()));
+    let program = located(&call.program, &path).ok_or(Failure::NotFound)?;
+    let mut command = Command::new(program);
     command
         .args(&call.arguments)
+        .env("PATH", path)
         .envs(call.variables)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -168,6 +175,33 @@ pub fn run(call: Call, cancelled: &AtomicBool) -> Result<Finished, Failure> {
         output: found.unwrap_or_default(),
         errors: String::from_utf8_lossy(&errors).into_owned(),
     })
+}
+
+/// `PATH` がないときに使うもの。
+const DEFAULT_PATH: &str = "/usr/bin:/bin";
+
+/// `path` の、絶対パスの項目だけ。
+///
+/// 相対の項目（`.` や空）は、作業フォルダーや文書のディレクトリを指し、信用できないものを動かしてしまう。
+fn absolute(path: &OsStr) -> OsString {
+    let directories = env::split_paths(path).filter(|directory| directory.is_absolute());
+    env::join_paths(directories).unwrap_or_default()
+}
+
+/// `program` の場所。名前だけなら `path` から探し、パスならそのまま。
+fn located(program: &OsStr, path: &OsStr) -> Option<PathBuf> {
+    let program = Path::new(program);
+    if program.components().count() != 1 || program.is_absolute() {
+        return Some(program.into());
+    }
+    let mut name = program.as_os_str().to_owned();
+    if cfg!(windows) && program.extension().is_none() {
+        name.push(".exe");
+    }
+    let candidates = env::split_paths(path).map(|directory| directory.join(&name));
+    // 空の `path` も、空の項目が 1 つあるものとして読まれる。
+    let mut candidates = candidates.filter(|candidate| candidate.is_absolute());
+    candidates.find(|candidate| is_executable(candidate))
 }
 
 /// `source` の初めの `limit` までを、別のスレッドで読む。
