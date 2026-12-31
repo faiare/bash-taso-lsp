@@ -4,6 +4,7 @@
 //! 構文木から読み取ること（[`commands`]）と、ディスクで確かめること（[`Finder`]）を分ける。編集のたびに
 //! ディスクを見ないためと、ファイルが増減したときに、構文木なしで確かめ直すため。
 
+use std::cell::OnceCell;
 use std::env;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
@@ -147,6 +148,8 @@ pub struct Finder<'a> {
     /// 相対パスの起点。先のものを優先する。
     roots: Vec<&'a Path>,
     is_bats: bool,
+    /// 起点とその上のディレクトリと、リンクをたどった先。内側が先で、初めて要るときに調べる。
+    above: OnceCell<Vec<(&'a Path, PathBuf)>>,
 }
 
 impl<'a> Finder<'a> {
@@ -158,6 +161,7 @@ impl<'a> Finder<'a> {
         Self {
             roots: directory.into_iter().chain(folder).collect(),
             is_bats: is_bats(file),
+            above: OnceCell::new(),
         }
     }
 
@@ -167,6 +171,10 @@ impl<'a> Finder<'a> {
         let Wanted::Path(written) = wanted else {
             return None;
         };
+        // Windows の共有フォルダーは、確かめるだけで、相手に認証の情報を送ることがある。
+        if cfg!(windows) && is_shared(written) {
+            return None;
+        }
         let written = without_tilde(written);
         // Bats の `load` は、拡張子を省ける。
         let with_extension = self.is_bats.then(|| {
@@ -183,8 +191,45 @@ impl<'a> Finder<'a> {
             return candidates().find_map(|path| existing(path.clone()));
         }
         let mut roots = self.roots.iter();
-        roots.find_map(|root| candidates().find_map(|path| existing(root.join(path))))
+        let found =
+            roots.find_map(|root| candidates().find_map(|path| existing(root.join(path))))?;
+        Some(self.without_links(&found).unwrap_or(found))
     }
+
+    /// 途中のディレクトリのリンクを、行き先に替えたもの。
+    ///
+    /// 自分のディレクトリへのリンク `a` があると、`. a/x.sh` と書いた `x.sh` は、`a/x.sh`・`a/a/x.sh`・… と、
+    /// 違うファイルとして際限なくたどれてしまう。相手の開いた文書と同じパスになるよう、起点より上のリンクは
+    /// 書かれたままにする。
+    fn without_links(&self, path: &Path) -> Option<Arc<Path>> {
+        let real = path.parent()?.canonicalize().ok()?;
+        let above = self.above.get_or_init(|| {
+            let mut above: Vec<&Path> = Vec::new();
+            for directory in self.roots.iter().flat_map(|root| root.ancestors()) {
+                if !above.contains(&directory) {
+                    above.push(directory);
+                }
+            }
+            // どのディレクトリも含むルートは、最後にする。
+            above.sort_by_key(|directory| directory.parent().is_none());
+            let above = above.into_iter();
+            above
+                .filter_map(|directory| Some((directory, directory.canonicalize().ok()?)))
+                .collect()
+        });
+        let found = above.iter().find_map(|(written, known)| {
+            let inner = real.strip_prefix(known).ok()?;
+            Some(written.join(inner))
+        });
+        Some(found?.join(path.file_name()?).into())
+    }
+}
+
+/// `\\server\share\a.sh` のような、別の機械のファイル。`\\.\pipe\` なども同じ形。
+fn is_shared(path: &str) -> bool {
+    let is_separator = |byte: &u8| matches!(byte, b'\\' | b'/');
+    let bytes = path.as_bytes();
+    bytes.len() >= 2 && bytes[..2].iter().all(is_separator)
 }
 
 /// 初めの `~` を、ホームディレクトリにしたもの。
@@ -213,4 +258,20 @@ pub fn normalized(path: &Path) -> PathBuf {
         }
     }
     found
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Windows でしか通らない所も、どの環境でも確かめる。
+    #[test]
+    fn shared_folders_of_windows_are_recognized() {
+        for path in [r"\\host\a.sh", "//host/a.sh", r"\/host/a", r"\\.\pipe\a"] {
+            assert!(is_shared(path), "{path}");
+        }
+        for path in ["", "/", "/a//b.sh", r"C:\a.sh", "a.sh", "é"] {
+            assert!(!is_shared(path), "{path}");
+        }
+    }
 }
