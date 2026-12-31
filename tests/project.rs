@@ -230,14 +230,14 @@ fn links_follow_files_that_come_and_go() {
             .map(|path| path.to_path_buf())
             .collect::<Vec<_>>()
     };
-    assert_eq!(sourced(&index), [PathBuf::new(); 0]);
+    assert!(sourced(&index).is_empty());
     write(&root.join("lib"), "lib=1");
     let index = reloaded(&index, &root, &settings, &["lib"]);
     assert_eq!(sourced(&index), [root.join("lib")]);
     assert_eq!(names(&index, &root.join("lib")), ["lib"]);
     fs::remove_file(root.join("lib")).unwrap();
     let index = reloaded(&index, &root, &settings, &["lib"]);
-    assert_eq!(sourced(&index), [PathBuf::new(); 0]);
+    assert!(sourced(&index).is_empty());
     assert_eq!(files(&index, &root), ["a.sh"]);
 }
 

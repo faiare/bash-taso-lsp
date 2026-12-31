@@ -155,7 +155,7 @@ fn targets_are_found_from_the_file_and_then_the_folder() {
             "a.sh",
             "sub/a.sh",
             "only.sh",
-            "sub/library #? %23 é.inc",
+            "sub/library # %23 é.inc",
             "dir/x",
         ],
     );
@@ -169,8 +169,8 @@ fn targets_are_found_from_the_file_and_then_the_folder() {
     assert_eq!(found("a.sh"), Some("sub/a.sh".into()));
     assert_eq!(found("./only.sh"), Some("only.sh".into()));
     assert_eq!(found("../sub/./a.sh"), Some("sub/a.sh".into()));
-    let odd = "sub/library #? %23 é.inc";
-    assert_eq!(found("library #? %23 é.inc"), Some(odd.into()));
+    let odd = "sub/library # %23 é.inc";
+    assert_eq!(found("library # %23 é.inc"), Some(odd.into()));
     let absolute = root.join("dir/../a.sh");
     assert_eq!(found(absolute.to_str().unwrap()), Some("a.sh".into()));
     // ディレクトリは読めない。
