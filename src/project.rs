@@ -82,18 +82,20 @@ fn summarize(path: &Path, source: String, folders: &Folders) -> Summary {
 
 /// `source` の行き先を、残らず読む。読めないものは、何もないファイルとする。
 fn add_sourced(index: &mut Index, folders: &Folders, cancelled: &AtomicBool) {
-    loop {
-        let missing = index.missing();
-        if missing.is_empty() || cancelled.load(Ordering::Relaxed) {
-            return;
-        }
+    let mut missing = index.missing();
+    while !missing.is_empty() && !cancelled.load(Ordering::Relaxed) {
         let found = missing.into_par_iter().map(|path| {
             let summary = read(&path).map(|source| summarize(&path, source, folders));
             (path, Arc::new(summary.unwrap_or_default()))
         });
+        // 長くつながっていても、読んだものの行き先だけを見る。
+        let mut next = HashSet::new();
         for (path, summary) in found.collect::<Vec<_>>() {
+            next.extend(summary.targets().cloned());
             index.set(path, Some(summary));
         }
+        next.retain(|path| index.file(path).is_none());
+        missing = next;
     }
 }
 

@@ -10,6 +10,15 @@ use crate::syntax::Tree;
 /// 行 `line` のすぐ上に続くコメント。`#` と、その後ろの空白 1 つを除く。
 #[must_use]
 pub fn comment_above(tree: &Tree, line: u32) -> Option<String> {
+    comment_between(tree, line, |_| false)
+}
+
+/// [`comment_above`] の、`stops` に当たる行より下だけ。
+pub(crate) fn comment_between(
+    tree: &Tree,
+    line: u32,
+    stops: impl Fn(u32) -> bool,
+) -> Option<String> {
     let line_at = |line: u32| {
         let start = tree.line_start(line) as usize;
         let end = tree.line_start(line + 1) as usize;
@@ -20,7 +29,8 @@ pub fn comment_above(tree: &Tree, line: u32) -> Option<String> {
         let text = text.strip_prefix(char::is_whitespace).unwrap_or(text);
         Some(text.trim_end())
     };
-    let above = (0..line).rev().map_while(comment);
+    let above = (0..line).rev().take_while(|line| !stops(*line));
+    let above = above.map_while(comment);
     let mut lines: Vec<&str> = above.collect();
     lines.reverse();
     (!lines.is_empty()).then(|| lines.join("\n"))
@@ -56,6 +66,7 @@ pub fn describe(origin: &Origin, visible: &Visible, markdown: bool) -> String {
     }
     let comment = comment.map(|comment| format!("\n\n{}", fenced("txt", &comment)));
     let comment = comment.unwrap_or_default();
+    let (name, place) = (escaped(name), escaped(&place));
     format!("{kind}: **{name}** - *defined {place}*{comment}")
 }
 
@@ -70,6 +81,29 @@ pub fn fenced(language: &str, text: &str) -> String {
     }
     let fence = "`".repeat(3.max(longest + 1));
     format!("{fence}{language}\n{text}\n{fence}")
+}
+
+/// `text` を、Markdown の印として読まれないようにしたもの。
+///
+/// ファイルの名前には、どんな文字も使える。画像として読まれると、見ただけで外と通信する。
+fn escaped(text: &str) -> String {
+    let mut found = String::with_capacity(text.len());
+    let mut before = None;
+    let mut letters = text.chars().peekable();
+    while let Some(letter) = letters.next() {
+        let is_word = |letter: Option<char>| letter.is_some_and(char::is_alphanumeric);
+        let is_special = match letter {
+            // 語の中の `_` は、印にならない。
+            '_' => !is_word(before) || !is_word(letters.peek().copied()),
+            _ => "\\`*[]<>&~|".contains(letter),
+        };
+        if is_special {
+            found.push('\\');
+        }
+        found.push(if letter.is_control() { ' ' } else { letter });
+        before = Some(letter);
+    }
+    found
 }
 
 /// `directory` から見た `path`。

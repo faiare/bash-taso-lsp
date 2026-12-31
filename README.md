@@ -49,7 +49,8 @@ The server asks for the `bashIde` section with `workspace/configuration`. The sa
 | `shfmt.spaceRedirects` | `false` | `SHFMT_SPACE_REDIRECTS` |
 
 An empty `shellcheckPath` or `shfmt.path` turns the program off. The server uses the network only when
-`explainshellEndpoint` is set; it then sends the hovered command to that server.
+`explainshellEndpoint` is set; it then sends the hovered command to that server. Redirects are not followed, so
+set the final address.
 
 ## Installation
 

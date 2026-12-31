@@ -126,6 +126,26 @@ fn output_that_is_too_large_is_refused() {
     assert!(matches!(failure, Failure::TooLarge), "{failure:?}");
 }
 
+/// 子孫の使うものも数える。`/dev/zero` を `source` する文書では、ShellCheck が 1 秒に 1 GB ずつ使う。
+#[test]
+fn commands_that_use_too_much_memory_are_stopped() {
+    let hungry = |limit| {
+        let mut call = shell(
+            "sh -c 'x=$(head -c 20000000 /dev/zero | tr \"\\0\" x); sleep 2; echo ${#x}' & wait",
+        );
+        call.max_memory = limit;
+        run(call, &AtomicBool::new(false))
+    };
+    let (stopped, finished) = thread::scope(|scope| {
+        let stopped = scope.spawn(|| within(Duration::from_secs(3), || hungry(10 << 20)));
+        let finished = scope.spawn(|| hungry(2 << 30));
+        (stopped.join().unwrap(), finished.join().unwrap())
+    });
+    let failure = stopped.unwrap_err();
+    assert!(matches!(failure, Failure::TooMuchMemory), "{failure:?}");
+    assert_eq!(finished.unwrap().output, b"20000000\n");
+}
+
 /// 標準エラーが長くても、書いているコマンドを止めない。
 #[test]
 fn long_errors_do_not_stop_the_command() {
@@ -156,6 +176,21 @@ fn descendants_are_stopped_too() {
     assert!(matches!(failure, Failure::TimedOut), "{failure:?}");
     let id = fs::read_to_string(&file).unwrap();
     // 親のない子は、少し遅れて片付けられる。
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while is_alive(id.trim()) {
+        assert!(Instant::now() < deadline, "{id} が残った");
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// 出力を閉じて裏に残ったものも、コマンドが終われば止める。
+#[test]
+fn descendants_do_not_outlive_a_finished_command() {
+    let finished = finish(shell(
+        "sleep 30 </dev/null >/dev/null 2>&1 & echo $!; exit 3",
+    ));
+    assert_eq!(finished.status.code(), Some(3));
+    let id = String::from_utf8(finished.output).unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
     while is_alive(id.trim()) {
         assert!(Instant::now() < deadline, "{id} が残った");

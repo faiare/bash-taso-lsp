@@ -416,6 +416,9 @@ fn run(request: &Request, cancelled: &AtomicBool) -> Result<Vec<Finding>, Unusab
             return because("time", message);
         }
         Err(Failure::TooLarge) => return because("size", "the output is too large".into()),
+        Err(Failure::TooMuchMemory) => {
+            return because("memory", "stopped, as it used too much memory".into());
+        }
         Err(Failure::Io(error)) => {
             return because("start", format!("cannot run {program:?}: {error}"));
         }

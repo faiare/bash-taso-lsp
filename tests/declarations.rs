@@ -307,3 +307,30 @@ fn functions_can_be_called_before_they_are_defined_only_from_functions() {
         assert_eq!(definition(source, word, line), [0; 0], "{source}");
     }
 }
+
+/// 長い関数の名前を、中の宣言ごとに写さない。
+#[test]
+fn long_containers_are_cut() {
+    let name = "あ".repeat(10_000);
+    let tree = Tree::parse(format!("{name}() {{ a=1; }}\n"));
+    let found = declarations::all(&tree);
+    assert_eq!(*found[0].name, *name);
+    let container = found[1].container.as_deref().unwrap();
+    assert!(name.starts_with(container));
+    assert!((200..=256).contains(&container.len()));
+}
+
+/// 添字の中の代入の添字の中の…と続くとき、長い名前を、深さごとに写さない。
+#[test]
+fn long_subscripts_are_not_names() {
+    let tree = Tree::parse("a[$(".repeat(2000) + "b=1" + &")]=1".repeat(2000) + "\nc[1]=2\n");
+    assert!(tree.is_complete());
+    let found = declarations::all(&tree);
+    assert!(
+        ["b", "c[1]"]
+            .iter()
+            .all(|name| names(&found).contains(name))
+    );
+    let length: usize = found.iter().map(|symbol| symbol.name.len()).sum();
+    assert!(length < 500_000, "{length}");
+}

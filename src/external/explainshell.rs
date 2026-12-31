@@ -40,7 +40,7 @@ pub fn explain(
         return Err(finished.errors.trim().to_owned());
     }
     let answer: Value = serde_json::from_slice(&finished.output)
-        .map_err(|cause| format!("the answer is not JSON: {cause}"))?;
+        .map_err(|cause| format!("the answer is not JSON (redirects are not followed): {cause}"))?;
     Ok(help(&answer, offset).map(str::to_owned))
 }
 
@@ -59,18 +59,15 @@ fn arguments(endpoint: &str) -> Result<Vec<String>, String> {
     let seconds = MAX_SECONDS.to_string();
     let size = MAX_ANSWER.to_string();
     // `-q` は、利用者の設定ファイルを読まない。先頭でしか効かない。
+    // `--location` は付けない。相手の書いた移動先に従うと、設定していない所や、利用者の機械の中の
+    // サーバーに、コマンドを送ってしまう。
     let arguments = [
         "-q",
         "--silent",
         "--show-error",
         "--fail",
         "--globoff",
-        "--location",
-        "--max-redirs",
-        "5",
         "--proto",
-        "=http,https",
-        "--proto-redir",
         "=http,https",
         "--max-time",
         &seconds,

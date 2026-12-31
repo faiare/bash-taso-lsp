@@ -109,6 +109,8 @@ fn hostile_patterns_finish() {
         "*(*(*(*(a))))b".to_owned(),
         "!(!(!(!(a*)*)*)*)b".to_owned(),
         "{".repeat(10_000),
+        "{".repeat(40) + "a" + &"}".repeat(40),
+        "{a,".repeat(40) + &"{".repeat(40) + &"}".repeat(80),
         "@(".repeat(10_000),
         "[".repeat(10_000),
         "{a,".repeat(2_000) + &"}".repeat(2_000),

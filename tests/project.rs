@@ -294,3 +294,53 @@ fn folders_may_be_inside_each_other() {
     let changed = folders.changed(&["/a".into()], &["/c".into(), "/d".into()]);
     assert_eq!(changed, Folders::new(["/a/b", "/c", "/d"]));
 }
+
+/// 自分のディレクトリへのリンクがあると、同じファイルを、違うパスで際限なくたどれる。
+#[cfg(unix)]
+#[test]
+fn sourcing_through_a_link_to_itself_ends() {
+    use std::os::unix::fs::symlink;
+    use std::sync::atomic::Ordering;
+    use std::time::Duration;
+
+    let root = project(
+        "links-sourced",
+        &[
+            ("x.sh", ". a/x.sh\n. b/x.sh\n. a/lib/y.sh\n"),
+            ("lib/y.sh", "y=1\n"),
+        ],
+    );
+    for name in ["a", "b", "lib/up"] {
+        let target = if name == "lib/up" { ".." } else { "." };
+        symlink(target, root.join(name)).unwrap();
+    }
+    let cancelled = AtomicBool::new(false);
+    let index = std::thread::scope(|scope| {
+        let loading =
+            scope.spawn(|| load(&Folders::new([&root]), &Settings::default(), &cancelled));
+        for _ in 0..500 {
+            if loading.is_finished() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        cancelled.store(true, Ordering::Relaxed);
+        loading.join().unwrap()
+    });
+    assert_eq!(files(&index, &root), ["lib/y.sh", "x.sh"]);
+}
+
+#[test]
+fn a_long_chain_of_sourced_files_is_read_quickly() {
+    let count = 3000;
+    let links = (0..count).map(|at| (format!("{at}.txt"), format!(". ./{}.txt\n", at + 1)));
+    let links: Vec<_> = links.collect();
+    let mut files: Vec<(&str, &str)> = links.iter().map(|(a, b)| (&**a, &**b)).collect();
+    files.push(("a.sh", ". ./0.txt\n"));
+    let root = project("chain", &files);
+    let start = std::time::Instant::now();
+    let index = collected(&root, &Settings::default());
+    let elapsed = start.elapsed();
+    assert_eq!(index.files().count(), count + 1);
+    assert!(elapsed < std::time::Duration::from_secs(2), "{elapsed:?}");
+}

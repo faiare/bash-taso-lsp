@@ -83,6 +83,7 @@ impl Shfmt {
             Failure::Cancelled => Unformatted::Cancelled,
             Failure::TimedOut => Unformatted::TimedOut,
             Failure::TooLarge => Unformatted::TooLarge,
+            Failure::TooMuchMemory => Unformatted::Failed("it used too much memory".into()),
             Failure::Io(error) => Unformatted::Failed(error.to_string()),
         })?;
         if !finished.status.success() {

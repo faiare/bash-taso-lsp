@@ -234,10 +234,16 @@ fn explainshell(answers: Vec<(u16, String)>) -> (String, Receiver<String>) {
             }
             let request = String::from_utf8(request).unwrap();
             sender.send(request.lines().next().unwrap().to_owned()).ok();
+            // 移動の知らせでは、`body` を移動先とする。
+            let (location, body) = if status == 302 {
+                (format!("Location: {body}\r\n"), String::new())
+            } else {
+                (String::new(), body)
+            };
             let length = body.len();
             write!(
                 stream,
-                "HTTP/1.1 {status} X\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n{body}"
+                "HTTP/1.1 {status} X\r\n{location}Content-Length: {length}\r\nConnection: close\r\n\r\n{body}"
             )
             .unwrap();
         }
@@ -282,6 +288,38 @@ fn explainshell_comes_first() {
     // 変数は尋ねない。
     assert!(hover((2, 6)).unwrap().starts_with("Variable: **x**"));
     assert_eq!(asked.try_iter().count(), 0);
+}
+
+/// 移動先に従うと、設定していない所にコマンドを送る。
+#[test]
+fn explainshell_cannot_redirect() {
+    let found = json!([{"start": 0, "end": 4, "helpHTML": "inside"}]);
+    let (inner, reached) = explainshell(vec![answer(&found)]);
+    let target = format!("{inner}explain?cmd=tool");
+    let (endpoint, asked) = explainshell(vec![(302, target)]);
+    let mut project = Project::open("redirect", &[("a.sh", "tool\n")], true, &endpoint);
+    let shown = project.hover("a.sh", (0, 0)).unwrap();
+    assert!(shown.contains("tool - does"), "{shown}");
+    assert_eq!(asked.try_iter().count(), 1);
+    assert_eq!(reached.try_iter().count(), 0);
+}
+
+/// ファイルと関数の名前は、リンクや画像にならない。
+#[test]
+fn names_are_not_read_as_markdown() {
+    let library = "b_c() { :; }\n_x_\\*y() { :; }\n";
+    let file = "![x](https:/evil.example/`_a_`<b>&amp;/l_i.sh";
+    let source = format!("source './{file}'\nb_c\n_x_\\*y\n");
+    let mut project = Project::open("names", &[("a.sh", &source), (file, library)], true, "");
+    let place = r"!\[x\](https:/evil.example/\`\_a\_\`\<b\>\&amp;/l_i.sh";
+    assert_eq!(
+        project.hover("a.sh", (1, 0)).unwrap(),
+        format!("Function: **b_c** - *defined in {place}*")
+    );
+    assert_eq!(
+        project.hover("a.sh", (2, 0)).unwrap(),
+        format!(r"Function: **\_x\_\\\*y** - *defined in {place}*")
+    );
 }
 
 #[test]

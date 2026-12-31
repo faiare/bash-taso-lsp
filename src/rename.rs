@@ -7,6 +7,7 @@
 //!
 //! 本家は前後と内外を行で比べるので、1 行に並べて書くと間違える。ここでは、すべて文字の位置で比べる。
 
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -423,6 +424,8 @@ fn occurrences(tree: &Tree, word: &str, kind: SymbolKind, scope: Scope) -> Vec<T
     let is_variable = kind == SymbolKind::Variable;
     let mut scopes: Vec<Node> = Vec::new();
     let mut hidden: Vec<Hidden> = Vec::new();
+    // 命令の番号と、それが宣言する、その関数だけの変数。1 つの命令に多く並ぶと、名前ごとに調べては遅い。
+    let mut known: HashMap<u32, HashSet<u32>> = HashMap::new();
     // 元の宣言が `a=$a` なら、`$a` は別のもの。
     let mut excluded_until = 0;
     let mut found = Vec::new();
@@ -481,7 +484,7 @@ fn occurrences(tree: &Tree, word: &str, kind: SymbolKind, scope: Scope) -> Vec<T
             continue;
         }
         let from = match kind {
-            SymbolKind::Variable => is_local(name, inner).then(|| settled(name)),
+            SymbolKind::Variable => is_local(name, inner, &mut known).then(|| settled(name)),
             SymbolKind::Function => (node.kind() == Kind::FunctionDefinition).then_some(0),
         };
         match from {
@@ -496,9 +499,16 @@ fn occurrences(tree: &Tree, word: &str, kind: SymbolKind, scope: Scope) -> Vec<T
 }
 
 /// 変数の名前 `name` が、それを囲む `scope` だけの変数の宣言か。
-fn is_local(name: Node, scope: Node) -> bool {
+///
+/// `known` は、命令ごとの [`locals`] の控え。
+fn is_local(name: Node, scope: Node, known: &mut HashMap<u32, HashSet<u32>>) -> bool {
     if scope.kind() == Kind::Subshell {
         return is_declared(name);
     }
-    statement(name).is_some_and(|statement| locals(statement).contains(&name))
+    statement(name).is_some_and(|statement| {
+        let declared = known
+            .entry(statement.id())
+            .or_insert_with(|| locals(statement).into_iter().map(Node::id).collect());
+        declared.contains(&name.id())
+    })
 }

@@ -73,7 +73,7 @@ fn found_in(path: &Path) -> Vec<String> {
 }
 
 /// リンクは、行き先を見る。
-fn is_executable(path: &Path) -> bool {
+pub(super) fn is_executable(path: &Path) -> bool {
     let Ok(metadata) = fs::metadata(path) else {
         return false;
     };
