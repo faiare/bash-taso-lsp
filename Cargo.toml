@@ -2,5 +2,55 @@
 name = "bash-taso-lsp"
 version = "0.1.0"
 edition = "2024"
+rust-version = "1.100"
+license = "MIT"
+description = "Bash language server for Taso Code"
+publish = false
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
 
 [dependencies]
+lsp-server = "0.10"
+lsp-types = "0.97"
+rayon = "1.12"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1"
+# gql-taso-lsp などと共通の土台。メッセージの読み書き・位置の変換・`file:` の URI。
+taso-lsp-base = { git = "https://github.com/faiare/taso-lsp-base", tag = "v0.2.0" }
+tree-sitter = { version = "0.27", default-features = false }
+# 0.25.1 は、本家の使う文法（a06c2e4415e9bc0346c6b86d401879ffb44058f7）と同じもの。
+# 節の種類と形が変わると移植した規則が狂うので、版を固定する。
+tree-sitter-bash = "=0.25.1"
+
+# 外部コマンドを、その子孫ごと止める。標準ライブラリの同じ機能は、まだ安定版にない。
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1.1", default-features = false, features = ["process", "std"] }
+
+# 試験のクライアントと、LSP の仕様との照合。上と同じ版にする。
+[dev-dependencies]
+taso-lsp-testing = { git = "https://github.com/faiare/taso-lsp-base", tag = "v0.2.0" }
+
+# 最適化しないと、時間の上限のある試験が、CI の機械では間に合わない。
+[profile.test]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.release]
+lto = "thin"
+
+# 配布と計測に使う。速さは release とほぼ同じで、小さくなるがビルドは遅い。
+[profile.dist]
+inherits = "release"
+opt-level = 2
+lto = "fat"
+codegen-units = 1
+strip = "symbols"

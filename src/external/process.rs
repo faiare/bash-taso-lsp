@@ -1,0 +1,209 @@
+//! 外部のコマンドの実行。時間と出力の量に上限があり、途中で取り消せる。
+//!
+//! シェルを通さず、引数の配列で渡す。止めるときは、コマンドの起動した子孫ごと止める。
+
+use std::ffi::{OsStr, OsString};
+use std::io::{self, Read, Write as _};
+use std::path::PathBuf;
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
+use std::thread;
+use std::time::{Duration, Instant};
+
+/// 取り消しを確かめる間隔。
+const TICK: Duration = Duration::from_millis(10);
+
+/// 止めるように頼んでから、無理に止めるまでの時間。
+const GRACE: Duration = Duration::from_millis(500);
+
+/// 起動するコマンド。
+pub struct Call {
+    pub program: OsString,
+    pub arguments: Vec<OsString>,
+    /// 標準入力に書くもの。
+    pub input: Vec<u8>,
+    /// 動かすディレクトリ。なければ、サーバーと同じ。
+    pub directory: Option<PathBuf>,
+    /// 足す環境変数。
+    pub variables: Vec<(OsString, OsString)>,
+    pub timeout: Duration,
+    /// 標準出力の大きさの上限。
+    pub max_output: usize,
+}
+
+impl Call {
+    pub fn new(program: impl Into<OsString>) -> Self {
+        Self {
+            program: program.into(),
+            arguments: Vec::new(),
+            input: Vec::new(),
+            directory: None,
+            variables: Vec::new(),
+            timeout: Duration::from_secs(10),
+            max_output: 16 << 20,
+        }
+    }
+
+    #[must_use]
+    pub fn arguments(mut self, arguments: impl IntoIterator<Item = impl AsRef<OsStr>>) -> Self {
+        let arguments = arguments.into_iter();
+        self.arguments
+            .extend(arguments.map(|argument| argument.as_ref().to_owned()));
+        self
+    }
+}
+
+/// 終わったコマンド。
+#[derive(Debug)]
+pub struct Finished {
+    pub status: ExitStatus,
+    pub output: Vec<u8>,
+    /// 標準エラー。長ければ、初めだけ。
+    pub errors: String,
+}
+
+/// 終わりまで動かせなかった理由。
+#[derive(Debug)]
+pub enum Failure {
+    /// コマンドがない。
+    NotFound,
+    Cancelled,
+    TimedOut,
+    /// 標準出力が、上限を超えた。
+    TooLarge,
+    Io(io::Error),
+}
+
+impl From<io::Error> for Failure {
+    fn from(error: io::Error) -> Self {
+        match error.kind() {
+            io::ErrorKind::NotFound => Self::NotFound,
+            _ => Self::Io(error),
+        }
+    }
+}
+
+/// `call` を動かし、終わるまで待つ。
+///
+/// # Errors
+///
+/// 起動できないか、終わる前に止めたとき。終了コードが 0 でないのは、誤りとしない。
+pub fn run(call: Call, cancelled: &AtomicBool) -> Result<Finished, Failure> {
+    let is_cancelled = || cancelled.load(Ordering::Relaxed);
+    if is_cancelled() {
+        return Err(Failure::Cancelled);
+    }
+    let deadline = Instant::now() + call.timeout;
+    let mut command = Command::new(&call.program);
+    command
+        .args(&call.arguments)
+        .envs(call.variables)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    if let Some(directory) = &call.directory {
+        command.current_dir(directory);
+    }
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    let mut running = Running {
+        child: command.spawn()?,
+        is_done: false,
+    };
+
+    let child = &mut running.child;
+    if let Some(mut input) = child.stdin.take() {
+        // 読まずに終わるコマンドもあるので、書けなくてよい。
+        let written = call.input;
+        thread::Builder::new()
+            .name("child input".into())
+            .spawn(move || input.write_all(&written).ok())?;
+    }
+    let output = collect(child.stdout.take(), call.max_output.saturating_add(1))?;
+    let errors = collect(child.stderr.take(), 64 << 10)?;
+
+    // 子孫がパイプを持ったまま残ることがあるので、出力の終わりと、コマンドの終わりを、別に見る。
+    let mut found = None;
+    let status = loop {
+        if is_cancelled() {
+            return Err(Failure::Cancelled);
+        }
+        if Instant::now() >= deadline {
+            return Err(Failure::TimedOut);
+        }
+        if found.is_none() {
+            match output.recv_timeout(TICK) {
+                Ok(read) => found = Some(read),
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => found = Some(Vec::new()),
+            }
+            let is_too_large = |found: &Vec<u8>| found.len() > call.max_output;
+            if found.as_ref().is_some_and(is_too_large) {
+                return Err(Failure::TooLarge);
+            }
+        }
+        if found.is_some() {
+            if let Some(status) = running.child.try_wait()? {
+                break status;
+            }
+            thread::sleep(Duration::from_millis(1));
+        }
+    };
+    running.is_done = true;
+    let errors = errors.recv_timeout(GRACE).unwrap_or_default();
+    Ok(Finished {
+        status,
+        output: found.unwrap_or_default(),
+        errors: String::from_utf8_lossy(&errors).into_owned(),
+    })
+}
+
+/// `source` を `limit` まで、別のスレッドで読む。
+fn collect(
+    source: Option<impl Read + Send + 'static>,
+    limit: usize,
+) -> io::Result<Receiver<Vec<u8>>> {
+    let (sender, receiver) = channel();
+    if let Some(source) = source {
+        thread::Builder::new()
+            .name("child output".into())
+            .spawn(move || {
+                let mut found = Vec::new();
+                source.take(limit as u64).read_to_end(&mut found).ok();
+                sender.send(found).ok();
+            })?;
+    }
+    Ok(receiver)
+}
+
+/// 動いているコマンド。終わる前に手放すと、子孫ごと止める。
+struct Running {
+    child: Child,
+    is_done: bool,
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        if self.is_done {
+            return;
+        }
+        #[cfg(unix)]
+        {
+            let id = rustix::process::Pid::from_child(&self.child);
+            let kill = |signal| rustix::process::kill_process_group(id, signal);
+            kill(rustix::process::Signal::TERM).ok();
+            let deadline = Instant::now() + GRACE;
+            while Instant::now() < deadline {
+                if let Ok(Some(_)) = self.child.try_wait() {
+                    break;
+                }
+                thread::sleep(TICK);
+            }
+            // 先に終わったコマンドの、残した子孫も止める。
+            kill(rustix::process::Signal::KILL).ok();
+        }
+        self.child.kill().ok();
+        self.child.wait().ok();
+    }
+}
