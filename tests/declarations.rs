@@ -319,3 +319,18 @@ fn long_containers_are_cut() {
     assert!(name.starts_with(container));
     assert!((200..=256).contains(&container.len()));
 }
+
+/// 添字の中の代入の添字の中の…と続くとき、長い名前を、深さごとに写さない。
+#[test]
+fn long_subscripts_are_not_names() {
+    let tree = Tree::parse("a[$(".repeat(2000) + "b=1" + &")]=1".repeat(2000) + "\nc[1]=2\n");
+    assert!(tree.is_complete());
+    let found = declarations::all(&tree);
+    assert!(
+        ["b", "c[1]"]
+            .iter()
+            .all(|name| names(&found).contains(name))
+    );
+    let length: usize = found.iter().map(|symbol| symbol.name.len()).sum();
+    assert!(length < 500_000, "{length}");
+}
