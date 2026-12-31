@@ -3,7 +3,10 @@
 
 use std::borrow::Cow;
 
-use super::{BROKEN, Data, Field, Input, Kind, MISSING, NAMED, Tree};
+use super::{
+    BROKEN, Data, Field, IN_BACKGROUND, IN_OTHER_PROCESS, IN_SUBSHELL, Input, Kind, MISSING, NAMED,
+    Tree,
+};
 use crate::text::TextRange;
 
 /// [`Tree`] の節。写しても軽い。
@@ -123,6 +126,31 @@ impl<'t> Node<'t> {
     #[must_use]
     pub fn ancestor(self, kinds: &[Kind]) -> Option<Self> {
         self.ancestors().find(|node| node.is(kinds))
+    }
+
+    /// いちばん近い、関数の定義の祖先。
+    #[must_use]
+    pub fn function(self) -> Option<Self> {
+        let function = self.data().function;
+        (function != self.id).then(|| Self::new(self.tree, function))
+    }
+
+    /// サブシェル `( … )` の中か。
+    #[must_use]
+    pub fn is_in_subshell(self) -> bool {
+        self.data().flags & IN_SUBSHELL != 0
+    }
+
+    /// パイプラインや、コマンドとプロセスの置き換えの中か。
+    #[must_use]
+    pub fn is_in_other_process(self) -> bool {
+        self.data().flags & IN_OTHER_PROCESS != 0
+    }
+
+    /// 自分か祖先のすぐ後ろに、`&` があるか。
+    #[must_use]
+    pub fn is_in_background(self) -> bool {
+        self.data().flags & IN_BACKGROUND != 0
     }
 
     pub fn children(self) -> impl Iterator<Item = Self> + Clone + use<'t> {

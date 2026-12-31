@@ -1,5 +1,7 @@
 //! 構文木のたどり方と、`read` などの入力先。
 
+use std::time::{Duration, Instant};
+
 use bash_taso_lsp::declarations;
 use bash_taso_lsp::index::Summary;
 use bash_taso_lsp::origin::{symbol_at, word_at};
@@ -23,6 +25,7 @@ fn first<'t>(tree: &'t Tree, kind: Kind) -> Node<'t> {
 const SCRIPT: &str = r#"#!/bin/bash
 # 日本語のコメント 😀
 greet() {
+  inner() { (a=1; b=$(c | d) &); }
   local name="$1" other=${2:-あ}
   if [[ -n $name ]]; then echo "hello $name" | tr a-z A-Z; else return 1; fi
 }
@@ -62,6 +65,22 @@ fn nodes_are_linked_consistently() {
             assert!(child.previous_named_sibling() == named);
         }
         assert!(node.ancestors().all(|above| node.is_within(above)));
+        // 囲むものは、祖先をたどっても同じ。
+        assert!(node.function() == node.ancestor(&[Kind::FunctionDefinition]));
+        let is_in = |kinds: &[Kind]| node.ancestor(kinds).is_some();
+        assert_eq!(node.is_in_subshell(), is_in(&[Kind::Subshell]));
+        let others = [
+            Kind::Pipeline,
+            Kind::CommandSubstitution,
+            Kind::ProcessSubstitution,
+        ];
+        assert_eq!(node.is_in_other_process(), is_in(&others));
+        let mut around = std::iter::once(node).chain(node.ancestors());
+        let is_background = around.any(|node| {
+            let next = node.next_sibling();
+            next.is_some_and(|next| next.kind() == Kind::Ampersand)
+        });
+        assert_eq!(node.is_in_background(), is_background);
     }
     assert_eq!(count, root.descendants().count());
     assert!(count > 100, "{count}");
@@ -157,6 +176,21 @@ fn sources_that_are_too_large_are_not_parsed() {
     assert!(!tree.root().has_children());
     assert_eq!(tree.line(4), 1);
     assert_eq!(word_at(&tree, 0), None);
+}
+
+/// 深い入れ子でも、2 乗の時間をかけない。
+#[test]
+fn deeply_nested_declarations_are_found_quickly() {
+    let depth = 32_000;
+    let source = "(a=1; read b; ".repeat(depth) + &")".repeat(depth);
+    let start = Instant::now();
+    let tree = Tree::parse(source);
+    assert!(tree.is_complete());
+    let _ = Summary::new(&tree, "/a.sh".as_ref());
+    let _ = declarations::all(&tree);
+    let _ = declarations::visible(&tree, 200_000);
+    let elapsed = start.elapsed();
+    assert!(elapsed < Duration::from_secs(5), "{elapsed:?}");
 }
 
 /// 深い入れ子で、スタックを使い切らない。
