@@ -31,9 +31,8 @@ impl Tools {
         self.shellcheck.settings_changed();
     }
 
-    /// ディスクの中身が変わったかもしれない。
+    /// ディスクの中身が変わったかもしれない。コマンドの説明は、作業フォルダーの中身によらない。
     pub fn disk_changed(&self) {
-        self.documentation.clear();
         self.shellcheck.disk_changed();
     }
 }
