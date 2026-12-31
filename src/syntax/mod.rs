@@ -27,7 +27,7 @@ pub const MAX_SOURCE: usize = 8 << 20;
 ///
 /// 閉じていないパイプラインがあると、tree-sitter が数の 2 乗のメモリを使い（1 万で 0.9 GB）、その間は
 /// 止められない。70 万バイトの `configure` でも、2500 ほど。
-pub const MAX_PIPES: usize = 4000;
+pub const MAX_PIPES: usize = 3000;
 
 /// 解析にかけてよい時間。普通は 1 MB で 0.1 秒ほど。
 const MAX_TIME: Duration = Duration::from_secs(2);
