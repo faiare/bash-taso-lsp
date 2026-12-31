@@ -48,10 +48,14 @@ impl Refusal {
 }
 
 /// `offset` の、名前を変えられるもの。`$1` や `$_` などは変えられない。
+///
+/// `coproc` や `time` は、文法がコマンドの名前として読むが、変えると別のコードになる。
 #[must_use]
 pub fn target(tree: &Tree, offset: u32) -> Option<Pointed<'_>> {
-    symbol_at(tree, offset)
-        .filter(|pointed| pointed.kind == SymbolKind::Function || is_renamable(pointed.word))
+    symbol_at(tree, offset).filter(|pointed| match pointed.kind {
+        SymbolKind::Function => !RESERVED_WORDS.contains(&pointed.word),
+        SymbolKind::Variable => is_renamable(pointed.word),
+    })
 }
 
 fn is_renamable(variable: &str) -> bool {

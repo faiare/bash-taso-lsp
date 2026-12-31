@@ -185,6 +185,8 @@ fn only_names_can_be_renamed() {
         "echo \"te$0xt\"",
         "i$0f a; then b; fi",
         "read -p $0x y",
+        "co$0proc worker { cat; }",
+        "t$0ime ls",
     ] {
         let project = Project::new(&[("a.sh", source)]);
         let origin = project.origin();
