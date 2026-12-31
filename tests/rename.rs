@@ -187,6 +187,8 @@ fn only_names_can_be_renamed() {
         "read -p $0x y",
         "co$0proc worker { cat; }",
         "t$0ime ls",
+        "f() { <<EOF\na\nE$0OF\n}",
+        "f() { <<-'EOF'\na\nE$0OF\n}",
     ] {
         let project = Project::new(&[("a.sh", source)]);
         let origin = project.origin();
@@ -300,4 +302,11 @@ fn the_client_can_ask_before_renaming() {
     let id = client.send("textDocument/rename", &asked(&path, "1a"));
     let refused = client.response(id);
     assert_eq!(refused["error"]["message"], "変数の名前として正しくない");
+}
+
+/// here-document の区切りと似ていても、名前が違えば変えられる。
+#[test]
+fn words_that_only_look_like_delimiters_are_changed() {
+    check("«EOF»() { :; }\ncat <<EOF2\nEOF2\n«EOF»\n");
+    check("«EOF»() { :; }\ncat <<<EOF\n«EOF»\n");
 }

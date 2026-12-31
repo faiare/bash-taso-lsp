@@ -53,8 +53,25 @@ impl Refusal {
 #[must_use]
 pub fn target(tree: &Tree, offset: u32) -> Option<Pointed<'_>> {
     symbol_at(tree, offset).filter(|pointed| match pointed.kind {
-        SymbolKind::Function => !RESERVED_WORDS.contains(&pointed.word),
+        SymbolKind::Function => {
+            !RESERVED_WORDS.contains(&pointed.word) && !is_delimiter(&tree.source, pointed.word)
+        }
         SymbolKind::Variable => is_renamable(pointed.word),
+    })
+}
+
+/// `word` を、here-document の区切りに使っているか。
+///
+/// コマンドのない here-document（`{ <<EOF`）は、文法が読めず、終わりの `EOF` をコマンドとする。それを変えると、
+/// here-document が閉じなくなる。
+fn is_delimiter(source: &str, word: &str) -> bool {
+    source.match_indices("<<").any(|(at, mark)| {
+        let rest = &source[at + mark.len()..];
+        let rest = rest.strip_prefix('-').unwrap_or(rest);
+        let rest = rest.trim_start_matches([' ', '\t', '\'', '"', '\\']);
+        rest.strip_prefix(word).is_some_and(|after| {
+            !after.starts_with(|next: char| next.is_alphanumeric() || next == '_')
+        })
     })
 }
 
