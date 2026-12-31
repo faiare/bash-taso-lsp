@@ -113,10 +113,11 @@ impl Glob {
             Token::Star => {
                 let mut found = BTreeSet::new();
                 for start in starts {
-                    found.insert(start);
+                    // 空文字列としても当たらない。`*.sh` は `.sh` に当たらない。
                     if is_hidden(start) {
                         continue;
                     }
+                    found.insert(start);
                     let mut at = start;
                     while path.get(at).is_some_and(|letter| *letter != '/') {
                         at += 1;
@@ -149,12 +150,11 @@ impl Glob {
             }
             Token::Group(Repeat::Not, inner) => {
                 let mut found = BTreeSet::new();
-                for start in starts {
+                for start in starts.into_iter().filter(|start| !is_hidden(*start)) {
                     let excluded = self.any(inner, path, &BTreeSet::from([start]));
                     let rest = path.get(start..).unwrap_or_default();
                     let length = rest.iter().position(|letter| *letter == '/');
                     let end = start + length.unwrap_or(rest.len());
-                    let end = if is_hidden(start) { start } else { end };
                     found.extend((start..=end).filter(|at| !excluded.contains(at)));
                 }
                 found
