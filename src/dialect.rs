@@ -36,13 +36,15 @@ fn shebang(source: &str) -> Option<&str> {
     // 最初の空白までが、パス。
     let (path, rest) = line.split_once(' ').unwrap_or((line, ""));
     let (_, program) = path.strip_prefix('/').map(|_| path)?.rsplit_once('/')?;
-    let program = if program == "env" && !rest.trim_start().is_empty() {
+    let program = if program == "env" {
         let rest = rest.trim_start_matches(' ');
         let rest = match rest.strip_prefix("-S") {
             Some(after) if after.starts_with(' ') => after.trim_start_matches(' '),
             _ => rest,
         };
-        rest.split([' ', '/']).next()?
+        // パスで書かれたものは、読み取らない。`env` は、扱わない名前。
+        let name = rest.split([' ', '/']).next();
+        name.filter(|name| !name.is_empty()).unwrap_or(program)
     } else {
         program
     };
