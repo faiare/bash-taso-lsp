@@ -6,10 +6,12 @@ pub mod executables;
 pub mod explainshell;
 pub mod process;
 pub mod shfmt;
+pub mod shellcheck;
 
 use crate::documentation::Documentation;
 use executables::Executables;
 use shfmt::Shfmt;
+use shellcheck::Shellcheck;
 
 /// サーバーの動く間、写しどうしで共有するもの。どれも、別のスレッドから使える。
 #[derive(Default)]
@@ -17,6 +19,7 @@ pub struct Tools {
     pub documentation: Documentation,
     pub executables: Executables,
     pub shfmt: Shfmt,
+    pub shellcheck: Shellcheck,
 }
 
 impl Tools {
@@ -24,10 +27,12 @@ impl Tools {
     pub fn settings_changed(&self) {
         self.shfmt.forget();
         self.documentation.clear();
+        self.shellcheck.settings_changed();
     }
 
     /// ディスクの中身が変わったかもしれない。
     pub fn disk_changed(&self) {
         self.documentation.clear();
+        self.shellcheck.disk_changed();
     }
 }

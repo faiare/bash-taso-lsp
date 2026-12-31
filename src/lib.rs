@@ -2,8 +2,10 @@
 //!
 //! 依存は、下から上への一方向: 構文解析 → 宣言・`source` → 索引 → 機能 → [`server`]。機能の層は、LSP を知らない。
 
+pub mod actions;
 pub mod declarations;
 pub mod describe;
+pub mod diagnostics;
 pub mod dialect;
 pub mod directive;
 pub mod editorconfig;
