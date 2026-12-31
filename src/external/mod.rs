@@ -3,6 +3,7 @@
 //! 起動は、必ず [`process::run`] を通す。コマンドがなくても、ほかの機能は動く。
 
 pub mod executables;
+pub mod options;
 pub mod process;
 
 use executables::Executables;
