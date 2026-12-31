@@ -75,7 +75,7 @@ impl Tree {
         let is_small = source.len() <= MAX_SOURCE && pipes(&source) <= MAX_PIPES;
         let parsed = is_small.then(|| parse(&source)).flatten();
         let is_complete = parsed.is_some();
-        let mut nodes = parsed.map_or_else(empty, |tree| copy(&tree));
+        let mut nodes = parsed.map_or_else(empty, |tree| copy(&tree, source.as_bytes()));
         surround(&mut nodes);
         let ends = source
             .bytes()
@@ -186,7 +186,10 @@ fn empty() -> Box<[Data]> {
 }
 
 /// 深く入れ子になったソースでもスタックを使わないよう、再帰しない。
-fn copy(tree: &tree_sitter::Tree) -> Box<[Data]> {
+///
+/// 文法は、C の `iswalpha` で文字を見分けるので、Windows では `é=1` の `é` も変数になる。Bash では変数に
+/// ならないので、どの環境でもただの語にする。
+fn copy(tree: &tree_sitter::Tree, source: &[u8]) -> Box<[Data]> {
     let names = &*kind::NAMES;
     let mut nodes: Vec<Data> = Vec::new();
     let mut cursor = tree.walk();
@@ -198,8 +201,12 @@ fn copy(tree: &tree_sitter::Tree) -> Box<[Data]> {
         let node = cursor.node();
         let id = count(&nodes);
         let flag = |is_set, flag| if is_set { flag } else { 0 };
+        let kind = match names.kind(node.kind_id()) {
+            Kind::VariableName if !source[node.byte_range()].is_ascii() => Kind::Word,
+            kind => kind,
+        };
         nodes.push(Data {
-            kind: names.kind(node.kind_id()),
+            kind,
             field: names.field(cursor.field_id().map(std::num::NonZero::get)),
             flags: flag(node.is_named(), NAMED)
                 | flag(node.has_error(), BROKEN)

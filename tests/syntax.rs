@@ -357,3 +357,14 @@ fn sources_that_exhaust_the_parser_are_not_parsed() {
     let names = names.filter(|node| node.kind() == Kind::VariableName);
     assert_eq!(names.map(|name| name.start()).collect::<Vec<_>>(), [0, 5]);
 }
+
+/// 文法が文字を見分ける C の関数は、環境によって答えが違う。
+#[test]
+fn names_of_other_letters_are_not_variables_anywhere() {
+    for source in ["é=1", "f() { local é=1; }", "é=1; echo $é ${é}"] {
+        let tree = Tree::parse(source);
+        let mut nodes = tree.root().descendants();
+        let found = nodes.find(|node| node.kind() == Kind::VariableName && !node.text().is_ascii());
+        assert!(found.is_none(), "{source}");
+    }
+}

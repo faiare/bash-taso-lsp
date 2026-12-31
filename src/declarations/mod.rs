@@ -59,6 +59,10 @@ impl Symbol {
         if named.kind() == Kind::Subscript && named.text().len() > MAX_SUBSCRIPT {
             return None;
         }
+        // 変数にならない名前（`é=1`）。
+        if named.kind() == Kind::Word && node.kind() == Kind::VariableAssignment {
+            return None;
+        }
         let container = node.function().and_then(Node::first_named_child);
         Some(Self {
             name: named.text().into(),
